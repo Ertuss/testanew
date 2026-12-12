@@ -112,4 +112,22 @@ describe('RoomManager simulation (BR-1, BR-2, BR-3 / AC-3..AC-9)', () => {
     expect(manager.getRoomForSession('sess-b')?.roomCode).toBe(roomB.value.room.roomCode);
     expect(manager.getRoomForSession('unknown-session')).toBeNull();
   });
+
+  it('refuses to overwrite an existing active room when room code allocation collides (M-2)', () => {
+    const constantRng = () => 0; // Always produces "AAAAAA"
+    const manager = new RoomManager({ rng: constantRng });
+
+    const first = manager.createRoom('sess-1', 'Kurucu');
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const second = manager.createRoom('sess-2', 'Ikinci');
+    expect(second.ok).toBe(false);
+
+    // Original room and session isolation remain completely intact
+    expect(manager.getActiveRoomCount()).toBe(1);
+    expect(manager.getRoomForSession('sess-1')?.players).toHaveLength(1);
+    expect(manager.getRoomForSession('sess-1')?.players[0]?.id).toBe('sess-1');
+    expect(manager.getRoomForSession('sess-2')).toBeNull();
+  });
 });

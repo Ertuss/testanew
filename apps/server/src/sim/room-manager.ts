@@ -68,6 +68,12 @@ export class RoomManager {
     }
 
     const roomCode = this.allocateUniqueCode();
+    if (!roomCode) {
+      return err({
+        code: 'ROOM_FULL',
+        message: 'Yeni oda kodu üretilemedi. Lütfen kısa süre sonra tekrar deneyin.',
+      });
+    }
     const room: InternalRoom = {
       code: roomCode,
       players: new Map(),
@@ -201,14 +207,14 @@ export class RoomManager {
     return ok(player);
   }
 
-  private allocateUniqueCode(): string {
+  private allocateUniqueCode(): string | null {
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const candidate = generateRoomCode(this.rng);
       if (!this.rooms.has(candidate)) {
         return candidate;
       }
     }
-    return generateRoomCode(this.rng);
+    return null;
   }
 
   private toSnapshot(room: InternalRoom): RoomSnapshot {
