@@ -1,6 +1,6 @@
 # Spec 0005 — real-assets-visual-overhaul
 
-- Status: In progress
+- Status: Shipped
 - Mode: lite
 - Plan: `specs/plans/0005-plan.md`
 - Self-critique: done
@@ -50,23 +50,23 @@ Oyun şu an kutu ve kapsüllerden oluşan düz renkli bir prototip gibi görün�
 - **Split:** proposed 0005 (görsel yenileme) and 0006 (silah sesleri); kept as one — Ertuss, silah sesi değişimi birkaç dosya ve lisans kaydından ibaret, aynı yükleme ekranı ve asset hijyeni kurallarını paylaşıyor.
 
 ## Acceptance criteria
-- [ ] AC-1 — **Karakter modeli ve takım ayrımı:** Diğer oyuncular SWAT modeliyle, yaklaşık `1,8 m` boyunda ve baktıkları yöne dönük çizilir; Kırmızı ve Mavi takım modellerinin ana rengi belirgin biçimde farklıdır; yerel oyuncunun kendi modeli birinci şahıs görünümünü kapatmaz.
-- [ ] AC-2 — **Karakter animasyonları:** Diğer oyuncunun modeli dururken idle, normal hızda hareket ederken koşma, sessiz yürürken yürüme animasyonu oynatır; öldüğünde ölüm animasyonu bir kez oynar ve son pozda kalır; yeniden doğunca idle'a döner; durum değişimleri yumuşak geçişle olur.
-- [ ] AC-3 — **Birinci şahıs silahları:** Kırmızı takımdaki yerel oyuncu PBR metal + ahşap kaplı Soviet AK-47 modelini, Mavi takımdaki nisu M4A1 modelini görür; mevcut geri tepme hareketi çalışır; silah ölüyken, `paused` ve `match_end` durumunda gizlenir.
-- [ ] AC-4 — **Harita yüzeyleri:** Zemin, çevre duvarları, siperler ve kasalar tema D'nin PBR yüzeyleriyle kaplıdır; tüm engellerin konumu, boyutu ve çarpışması 0004'tekiyle aynıdır; doku ölçeği yüzey boyutuna göre ayarlanır (gerilme yok).
-- [ ] AC-5 — **Gökyüzü ve ışık:** Arka planda seçilen gökyüzü görünür, sahne bu gökyüzünden aydınlatılır ve karakterler, siperler ve kasalar zemine gölge düşürür.
-- [ ] AC-6 — **Silah sesleri:** AK-47 atışında serøutōnin 855841 / 855842 / 855843 varyantlarından rastgele biri (art arda atışlarda birden fazla varyant duyulur), M4 atışında serøutōnin 881733'ten kırpılmış tek atış sesi çalar; diğer oyuncuların atışı mesafeye göre kısılır; sessize alma, `0%` ses düzeyi, `?testMode=1` ve `prefers-reduced-motion` altında ses çıkmaz.
-- [ ] AC-7 — **Yükleme ekranı:** Odaya girişte asset'ler yüklenirken ilerleme yüzdesi `0`'dan `100`'e artarak gösterilir ve ekran okuyucuya duyurulur; yükleme bitince `paused` ekranı açılır; aynı oturumda odadan çıkıp yeniden girince asset'ler tekrar indirilmez.
-- [ ] AC-8 — **Yükleme hatası:** Gerekli bir asset yüklenemediğinde oyuna girilmez; yüklenemeyen asset'in adını içeren hata mesajı ve klavyeyle kullanılabilen "Yeniden dene" düğmesi gösterilir; yeniden deneme başarılı olursa `paused` ekranı açılır.
-- [ ] AC-9 — **Lisans ve boyut:** Oyuna giren her asset dosyası lisans belgesinde kaynak URL, yazar ve CC0 lisansıyla listelenir; kullanılmayan aday dosyası repoda yoktur; oyunun indirdiği asset'lerin toplamı `≤ 80 MB`'dır.
-- [ ] AC-10 — **Performans ve oynanış korunur:** 120 FPS kare sınırı korunur; 5v5 dolu bir sahnede (10 animasyonlu karakter) geliştirme makinesinde (Ertuss'un bu PC'si), 10 uzak oyuncuyu simüle eden tekrarlanabilir bir ölçüm sahnesinde 10 saniyelik ortalama kare hızı `≥ 100 FPS` ölçülür; hareket, çarpışma, isabet ve ağ davranışına ait mevcut testler değişmeden geçer.
+- [x] AC-1 — **Karakter modeli ve takım ayrımı:** Diğer oyuncular SWAT modeliyle, yaklaşık `1,8 m` boyunda ve baktıkları yöne dönük çizilir; Kırmızı ve Mavi takım modellerinin ana rengi belirgin biçimde farklıdır; yerel oyuncunun kendi modeli birinci şahıs görünümünü kapatmaz.
+- [x] AC-2 — **Karakter animasyonları:** Diğer oyuncunun modeli dururken idle, normal hızda hareket ederken koşma, sessiz yürürken yürüme animasyonu oynatır; öldüğünde ölüm animasyonu bir kez oynar ve son pozda kalır; yeniden doğunca idle'a döner; durum değişimleri yumuşak geçişle olur.
+- [x] AC-3 — **Birinci şahıs silahları:** Kırmızı takımdaki yerel oyuncu PBR metal + ahşap kaplı Soviet AK-47 modelini, Mavi takımdaki nisu M4A1 modelini görür; mevcut geri tepme hareketi çalışır; silah ölüyken, `paused` ve `match_end` durumunda gizlenir.
+- [x] AC-4 — **Harita yüzeyleri:** Zemin, çevre duvarları, siperler ve kasalar tema D'nin PBR yüzeyleriyle kaplıdır; tüm engellerin konumu, boyutu ve çarpışması 0004'tekiyle aynıdır; doku ölçeği yüzey boyutuna göre ayarlanır (gerilme yok).
+- [x] AC-5 — **Gökyüzü ve ışık:** Arka planda seçilen gökyüzü görünür, sahne bu gökyüzünden aydınlatılır ve karakterler, siperler ve kasalar zemine gölge düşürür.
+- [x] AC-6 — **Silah sesleri:** AK-47 atışında serøutōnin 855841 / 855842 / 855843 varyantlarından rastgele biri (art arda atışlarda birden fazla varyant duyulur), M4 atışında serøutōnin 881733'ten kırpılmış tek atış sesi çalar; diğer oyuncuların atışı mesafeye göre kısılır; sessize alma, `0%` ses düzeyi, `?testMode=1` ve `prefers-reduced-motion` altında ses çıkmaz.
+- [x] AC-7 — **Yükleme ekranı:** Odaya girişte asset'ler yüklenirken ilerleme yüzdesi `0`'dan `100`'e artarak gösterilir ve ekran okuyucuya duyurulur; yükleme bitince `paused` ekranı açılır; aynı oturumda odadan çıkıp yeniden girince asset'ler tekrar indirilmez.
+- [x] AC-8 — **Yükleme hatası:** Gerekli bir asset yüklenemediğinde oyuna girilmez; yüklenemeyen asset'in adını içeren hata mesajı ve klavyeyle kullanılabilen "Yeniden dene" düğmesi gösterilir; yeniden deneme başarılı olursa `paused` ekranı açılır.
+- [x] AC-9 — **Lisans ve boyut:** Oyuna giren her asset dosyası lisans belgesinde kaynak URL, yazar ve CC0 lisansıyla listelenir; kullanılmayan aday dosyası repoda yoktur; oyunun indirdiği asset'lerin toplamı `≤ 80 MB`'dır.
+- [x] AC-10 — **Performans ve oynanış korunur:** 120 FPS kare sınırı korunur; 5v5 dolu bir sahnede (10 animasyonlu karakter) geliştirme makinesinde (Ertuss'un bu PC'si), 10 uzak oyuncuyu simüle eden tekrarlanabilir bir ölçüm sahnesinde 10 saniyelik ortalama kare hızı `≥ 100 FPS` ölçülür; hareket, çarpışma, isabet ve ağ davranışına ait mevcut testler değişmeden geçer.
 
 ## Definition of Done
-- [ ] Every acceptance criterion mapped to proof (test or reproducible observation)
-- [ ] `scripts/check` green
-- [ ] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
-- [ ] Docs / ADRs updated if behavior or architecture changed
-- [ ] Spec moved to `specs/done/` (it becomes immutable there)
+- [x] Every acceptance criterion mapped to proof (test or reproducible observation)
+- [x] `scripts/check` green
+- [x] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
+- [x] Docs / ADRs updated if behavior or architecture changed
+- [x] Spec moved to `specs/done/` (it becomes immutable there)
 
 ## Scorecard (fill at ship — honest numbers make the process improvable)
 | Metric | Value |
