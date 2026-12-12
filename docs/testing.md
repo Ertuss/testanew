@@ -6,13 +6,13 @@
 - The whole suite runs inside `scripts/check` — one command, everywhere.
 
 ## Frameworks & layout
-- **Test çerçevesi:** **Vitest 3.x** (tek seferlik `--run` modu; watch modu `scripts/check` içinde asla kullanılmaz).
+- **Test çerçevesi:** **Vitest** (tek seferlik `vitest run` modu; watch modu `scripts/check` içinde asla kullanılmaz).
 - **Yerleşim ve adlandırma:**
-  - Birim ve bileşen testleri (`[fast]`): `packages/*/src/**/*.test.ts` ve `apps/*/src/**/*.test.ts` (istemci HUD/lobi bileşen testleri Vitest + `jsdom` ortamında çalışır).
+  - Birim, bileşen ve mimari sınır testleri (`[fast]`): `packages/*/src/**/*.test.ts`, `apps/*/src/**/*.test.ts` ve kök `tests/**/*.test.ts` (istemci HUD/lobi bileşen testleri `// @vitest-environment jsdom` ile çalışır).
   - Ağ entegrasyon testleri (tam `check`): `apps/server/tests/**/*.integration.test.ts` (her test kendi yetkili WebSocket sunucusunu rastgele boş port `:0` üzerinde başlatır ve `afterEach`/`afterAll` içinde kapatır).
-- **İki hız bölünmesi (kural 4 — seçiciyle bölme):**
-  - `unit [fast]`: `--exclude '**/*.integration.test.ts'` (tüm birim + bileşen + mimari sınır testleri; yeni eklenen standart testler otomatik olarak burada çalışır).
-  - `integration` (yalnızca tam `check`): `'**/*.integration.test.ts'` (tümleşik küme: `unit ∪ integration = tüm testler`).
+- **İki hız bölünmesi (kural 4 — `vitest.config.ts` `projects` seçicisiyle bölme):**
+  - `unit [fast]` (`vitest run --project unit`): `packages/**/*.test.ts`, `apps/**/*.test.ts`, `tests/**/*.test.ts` (`**/*.integration.test.ts` ve `extensions/**` hariç).
+  - `integration` (`vitest run --project integration`, yalnızca tam `check`): `**/*.integration.test.ts` (`extensions/**` hariç; tümleşik küme: `unit ∪ integration = tüm proje testleri`).
 - **Tam yeşil kaynağı:** Bulut CI kullanılmaz; tam yeşil (`CHECK GREEN (full, …)`) kanıtı yerel `./scripts/check` çalıştırmasından gelir (kural 6).
 - **Determinizm uygulaması:**
   - Simülasyon ve geri tepme testleri enjekte edilebilir saat (`Clock`), sabit tick adımı (`dt`), sabit RNG tohumu (`seed`) ve `TZ=UTC` ile çalışır.
