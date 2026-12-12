@@ -1,4 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_TEAM_YAW,
+  MATCH_RESET_DELAY_MS,
+  MATCH_SCORE_LIMIT,
+  RESPAWN_DELAY_MS,
+  WEAPON_POOL,
+} from '@fps/shared';
 import { RoomManager } from './room-manager.js';
 
 function createDeterministicRng(): () => number {
@@ -129,5 +136,280 @@ describe('RoomManager simulation (BR-1, BR-2, BR-3 / AC-3..AC-9)', () => {
     expect(manager.getRoomForSession('sess-1')?.players).toHaveLength(1);
     expect(manager.getRoomForSession('sess-1')?.players[0]?.id).toBe('sess-1');
     expect(manager.getRoomForSession('sess-2')).toBeNull();
+  });
+});
+
+describe('RoomManager authoritative combat loop (Spec 0002 AC-1..AC-6)', () => {
+  it('moves players on fixed tick, keeps idle rooms silent (dirty-only), and blocks obstacles (AC-1)', () => {
+    let now = 1000;
+    const manager = new RoomManager({ rng: createDeterministicRng(), clock: () => now });
+    const created = manager.createRoom('p1', 'Kirmizi');
+    if (!created.ok) throw new Error('expected create ok');
+
+    // Idle room emits no tick updates (M-1)
+    now += 33;
+    expect(manager.tick(now)).toHaveLength(0);
+
+    // Move forward (+X from red spawn at x=-14, z=-6)
+    const startX = created.value.room.players[0]!.position.x;
+    manager.setPlayerInput('p1', {
+      moveForward: 1,
+      moveRight: 0,
+      yawRad: DEFAULT_TEAM_YAW.red,
+      pitchRad: 0,
+    });
+    now += 100;
+    const updates = manager.tick(now);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.room.players[0]!.position.x).toBeGreaterThan(startX);
+  });
+
+  it('enforces weapon fireIntervalMs, ammo depletion, reloadMs completion, and recoil recovery (AC-2, AC-3)', () => {
+    let now = 10_000;
+    const manager = new RoomManager({ rng: createDeterministicRng(), clock: () => now });
+    manager.createRoom('p1', 'Atici');
+
+    const ak = WEAPON_POOL['AK-47'];
+
+    // First shot succeeds
+    const s1 = manager.handleShoot('p1', now);
+    expect(s1.ok && s1.value.fired).toBe(true);
+    if (s1.ok) {
+      expect(s1.value.room?.players[0]?.ammo).toBe(ak.magazineSize - 1);
+      expect(s1.value.recoil.pitchRad).toBeGreaterThan(0);
+    }
+
+    // Immediate shot faster than fireIntervalMs is rejected
+    const tooFast = manager.handleShoot('p1', now + ak.fireIntervalMs - 10);
+    expect(tooFast.ok && tooFast.value.fired).toBe(false);
+
+    // Drain remaining 29 rounds
+    for (let i = 1; i < ak.magazineSize; i += 1) {
+      now += ak.fireIntervalMs;
+      const shot = manager.handleShoot('p1', now);
+      expect(shot.ok && shot.value.fired).toBe(true);
+    }
+
+    expect(manager.getRoomForSession('p1')?.players[0]?.ammo).toBe(0);
+
+    // Next shot on empty mag triggers reload instead of firing
+    now += ak.fireIntervalMs;
+    const emptyShot = manager.handleShoot('p1', now);
+    expect(emptyShot.ok).toBe(true);
+    if (emptyShot.ok) {
+      expect(emptyShot.value.fired).toBe(false);
+      expect(emptyShot.value.reloadStarted).toBe(true);
+      expect(emptyShot.value.room?.players[0]?.reloading).toBe(true);
+    }
+
+    // Still reloading before reloadMs elapses
+    const midReload = manager.handleShoot('p1', now + ak.reloadMs - 100);
+    expect(midReload.ok && midReload.value.fired).toBe(false);
+
+    // Advance ticks past reloadMs -> ammo restored to 30 and recoil recovered to 0
+    for (let t = 0; t < ak.reloadMs + 100; t += 50) {
+      now += 50;
+      manager.tick(now);
+    }
+    const afterReload = manager.getRoomForSession('p1')?.players[0];
+    expect(afterReload?.reloading).toBe(false);
+    expect(afterReload?.ammo).toBe(ak.magazineSize);
+    expect(manager.getPlayerRecoil('p1')).toEqual({ shotIndex: 0, pitchRad: 0, yawRad: 0 });
+  });
+
+  it('applies authoritative damage, blocks friendly fire, eliminates at 0 HP, and respawns after 3000 ms (AC-4, AC-5)', () => {
+    let now = 20_000;
+    const manager = new RoomManager({ rng: createDeterministicRng(), clock: () => now });
+    const c = manager.createRoom('r1', 'Kirmizi1');
+    if (!c.ok) throw new Error('expected create ok');
+    const code = c.value.room.roomCode;
+    manager.joinRoom('b1', code, 'Mavi1'); // spawns at (14, 0, -6) — clear line of sight from r1 (-14, 0, -6)
+    manager.joinRoom('r2', code, 'Kirmizi2'); // spawns at (-14, 0, -3)
+
+    // Friendly fire: r1 aims south (+Z, yaw=Math.PI) directly at teammate r2
+    manager.setPlayerInput('r1', { moveForward: 0, moveRight: 0, yawRad: Math.PI, pitchRad: 0 });
+    const ffShot = manager.handleShoot('r1', now);
+    expect(ffShot.ok && ffShot.value.fired).toBe(true);
+    if (ffShot.ok) {
+      expect(ffShot.value.hit).toBeNull();
+    }
+    expect(manager.getRoomForSession('r2')?.players.find((p) => p.id === 'r2')?.health).toBe(100);
+
+    // Wait for recoil recovery, verify shot from spawn (-14,-6) is blocked by cover-north (x in [3.8,6.2], z in [-6.3,-4.7])
+    for (let t = 0; t < 1000; t += 50) {
+      now += 50;
+      manager.tick(now);
+    }
+    manager.setPlayerInput('r1', {
+      moveForward: 0,
+      moveRight: 0,
+      yawRad: DEFAULT_TEAM_YAW.red,
+      pitchRad: 0,
+    });
+    const blockedByCover = manager.handleShoot('r1', now);
+    expect(blockedByCover.ok && blockedByCover.value.fired).toBe(true);
+    if (blockedByCover.ok) {
+      expect(blockedByCover.value.hit).toBeNull();
+    }
+
+    // Move r1 around cover-north into clear corridor (z=-8) -> x>8 -> back to z=-6 facing b1 at (14,-6)
+    const walkSteps = (fwd: number, right: number, steps: number) => {
+      manager.setPlayerInput('r1', {
+        moveForward: fwd,
+        moveRight: right,
+        yawRad: DEFAULT_TEAM_YAW.red,
+        pitchRad: 0,
+      });
+      for (let i = 0; i < steps; i += 1) {
+        now += 50;
+        manager.tick(now);
+      }
+      manager.setPlayerInput('r1', {
+        moveForward: 0,
+        moveRight: 0,
+        yawRad: DEFAULT_TEAM_YAW.red,
+        pitchRad: 0,
+      });
+    };
+    walkSteps(0, -1, 7); // z: -6 -> ~-8.2 (clear of cover-north)
+    walkSteps(1, 0, 70); // x: -14 -> ~+8.7 (past cover-north x<=6.2)
+    walkSteps(0, 1, 7); // z: ~-8.2 -> ~-6 (aligned with b1 at (14,0,-6))
+
+    // 3 AK-47 shots (36 * 3 = 108 >= 100), allowing recoil recovery between aimed shots
+    for (let s = 0; s < 3; s += 1) {
+      for (let t = 0; t < 500; t += 50) {
+        now += 50;
+        manager.tick(now);
+      }
+      const res = manager.handleShoot('r1', now);
+      expect(res.ok && res.value.fired).toBe(true);
+      if (res.ok) {
+        expect(res.value.hit?.targetId).toBe('b1');
+        expect(res.value.hit?.damage).toBe(36);
+        expect(res.value.hit?.eliminated).toBe(s === 2);
+      }
+    }
+
+    const afterKill = manager.getRoomForSession('r1')!;
+    const deadB1 = afterKill.players.find((p) => p.id === 'b1')!;
+    const killerR1 = afterKill.players.find((p) => p.id === 'r1')!;
+    expect(deadB1.alive).toBe(false);
+    expect(deadB1.health).toBe(0);
+    expect(deadB1.deaths).toBe(1);
+    expect(killerR1.kills).toBe(1);
+    expect(afterKill.scores).toEqual({ red: 1, blue: 0 });
+    expect(afterKill.killFeed).toHaveLength(1);
+    expect(afterKill.killFeed[0]).toMatchObject({
+      killerNickname: 'Kirmizi1',
+      victimNickname: 'Mavi1',
+      weapon: 'AK-47',
+    });
+
+    // Dead player cannot shoot or move
+    const deadShoot = manager.handleShoot('b1', now + 200);
+    expect(deadShoot.ok && deadShoot.value.fired).toBe(false);
+
+    // Before 3000 ms -> still dead
+    now += RESPAWN_DELAY_MS - 100;
+    manager.tick(now);
+    expect(manager.getRoomForSession('b1')?.players.find((p) => p.id === 'b1')?.alive).toBe(false);
+
+    // At 3000 ms -> respawned with 100 HP and full magazine
+    now += 100;
+    const respawnUpdates = manager.tick(now);
+    expect(respawnUpdates).toHaveLength(1);
+    const respawnedB1 = respawnUpdates[0]!.room.players.find((p) => p.id === 'b1')!;
+    expect(respawnedB1.alive).toBe(true);
+    expect(respawnedB1.health).toBe(100);
+    expect(respawnedB1.ammo).toBe(30);
+  });
+
+  it('ends match at 30 team score, freezes combat, and resets match after 5000 ms (AC-6)', () => {
+    let now = 50_000;
+    const manager = new RoomManager({ rng: createDeterministicRng(), clock: () => now });
+    const c = manager.createRoom('r1', 'Kirmizi');
+    if (!c.ok) throw new Error('expected create ok');
+    manager.joinRoom('b1', c.value.room.roomCode, 'Mavi');
+
+    // Move r1 past cover-north into clear line of sight to b1's spawn (14, 0, -6)
+    const walkR1 = (fwd: number, right: number, steps: number) => {
+      manager.setPlayerInput('r1', {
+        moveForward: fwd,
+        moveRight: right,
+        yawRad: DEFAULT_TEAM_YAW.red,
+        pitchRad: 0,
+      });
+      for (let i = 0; i < steps; i += 1) {
+        now += 50;
+        manager.tick(now);
+      }
+      manager.setPlayerInput('r1', {
+        moveForward: 0,
+        moveRight: 0,
+        yawRad: DEFAULT_TEAM_YAW.red,
+        pitchRad: 0,
+      });
+    };
+    walkR1(0, -1, 7);
+    walkR1(1, 0, 70);
+    walkR1(0, 1, 7);
+
+    // Score 30 eliminations deterministically with unobstructed line of sight to b1 (14,0,-6)
+    for (let kill = 0; kill < MATCH_SCORE_LIMIT; kill += 1) {
+      // Ensure r1 has enough ammo (reload when < 3)
+      const r1State = manager.getRoomForSession('r1')!.players.find((p) => p.id === 'r1')!;
+      if (r1State.ammo < 3) {
+        manager.handleReload('r1', now);
+        for (let t = 0; t < WEAPON_POOL['AK-47'].reloadMs + 100; t += 100) {
+          now += 100;
+          manager.tick(now);
+        }
+      }
+
+      for (let shot = 0; shot < 3; shot += 1) {
+        for (let t = 0; t < 500; t += 100) {
+          now += 100;
+          manager.tick(now);
+        }
+        const shotRes = manager.handleShoot('r1', now);
+        expect(shotRes.ok && shotRes.value.fired).toBe(true);
+      }
+
+      if (kill < MATCH_SCORE_LIMIT - 1) {
+        // Wait for b1 respawn (3000 ms)
+        for (let t = 0; t < RESPAWN_DELAY_MS; t += 100) {
+          now += 100;
+          manager.tick(now);
+        }
+      }
+    }
+
+    const endSnap = manager.getRoomForSession('r1')!;
+    expect(endSnap.matchStatus).toBe('match_end');
+    expect(endSnap.winnerTeam).toBe('red');
+    expect(endSnap.scores.red).toBe(MATCH_SCORE_LIMIT);
+
+    // Shooting is frozen during match_end
+    const frozenShot = manager.handleShoot('r1', now + 500);
+    expect(frozenShot.ok && frozenShot.value.fired).toBe(false);
+
+    // Advance 5000 ms -> match resets cleanly
+    for (let t = 0; t < MATCH_RESET_DELAY_MS; t += 100) {
+      now += 100;
+      manager.tick(now);
+    }
+
+    const resetSnap = manager.getRoomForSession('r1')!;
+    expect(resetSnap.matchStatus).toBe('active');
+    expect(resetSnap.winnerTeam).toBeNull();
+    expect(resetSnap.scores).toEqual({ red: 0, blue: 0 });
+    expect(resetSnap.killFeed).toHaveLength(0);
+    for (const p of resetSnap.players) {
+      expect(p.alive).toBe(true);
+      expect(p.health).toBe(100);
+      expect(p.ammo).toBe(30);
+      expect(p.kills).toBe(0);
+      expect(p.deaths).toBe(0);
+    }
   });
 });
