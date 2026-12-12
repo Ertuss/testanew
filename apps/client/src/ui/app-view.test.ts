@@ -469,4 +469,36 @@ describe('AppView tactical FPS HUD & combat states (Spec 0002 AC-7, AC-8)', () =
     expect(root.querySelector('#match-end-overlay')).toBeNull();
     expect(root.querySelector('#eliminated-overlay')).toBeNull();
   });
+
+  it('preserves button DOM identity and focus across 30Hz room_state snapshots and mouse look updates (H-1)', async () => {
+    await store.createRoom('Odak');
+    const basePlayers = [
+      makePlayer({ id: 'p-1', nickname: 'Odak', team: 'red' }),
+      makePlayer({ id: 'p-2', nickname: 'Hareketli', team: 'blue' }),
+    ];
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom('KEEP01', basePlayers),
+    });
+
+    const resumeBtnBefore = root.querySelector<HTMLButtonElement>('#resume-play-btn')!;
+    const leaveBtnBefore = root.querySelector<HTMLButtonElement>('#leave-room-btn')!;
+    resumeBtnBefore.focus();
+    expect(document.activeElement).toBe(resumeBtnBefore);
+
+    // 30Hz movement snapshot from another player + local mouse look update must NOT recreate paused buttons
+    transport.emitMessage({
+      type: 'room_state',
+      room: makeRoom('KEEP01', [
+        basePlayers[0]!,
+        { ...basePlayers[1]!, position: { x: 12, y: 0, z: -6 } },
+      ]),
+    });
+    store.updateLocalLook(0.1, -0.05);
+
+    expect(root.querySelector('#resume-play-btn')).toBe(resumeBtnBefore);
+    expect(root.querySelector('#leave-room-btn')).toBe(leaveBtnBefore);
+    expect(document.activeElement).toBe(resumeBtnBefore);
+  });
 });

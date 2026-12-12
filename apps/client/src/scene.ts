@@ -357,7 +357,10 @@ export class ArenaViewport {
   updateFromState(room: RoomSnapshot | null, view: FirstPersonViewState): void {
     this.graph.syncPlayers(room ? room.players : [], view.localPlayerId);
     this.graph.syncFirstPersonView(room, view);
-    this.renderOnce();
+    // H-1: Normal modda WebGL çizimini tek noktadan startLoop rAF döngüsüne bırak; yalnızca testMode veya rAF kapalıyken senkron çiz
+    if (this.options.testMode || this.rafId === null) {
+      this.renderOnce();
+    }
   }
 
   renderOnce(): void {

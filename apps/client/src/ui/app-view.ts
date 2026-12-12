@@ -1,18 +1,67 @@
-import type { PlayerSnapshot } from '@fps/shared';
+import type { KillFeedEntry, PlayerSnapshot } from '@fps/shared';
 import type { AppState, AppStateStore } from '../state.js';
 
 export interface AppViewOptions {
   readonly onRequestPlay?: () => void;
 }
 
+interface HudDomRefs {
+  readonly hud: HTMLElement;
+  readonly scoreRed: HTMLElement;
+  readonly scoreBlue: HTMLElement;
+  readonly codeCaption: HTMLElement;
+  readonly roomCode: HTMLElement;
+  readonly killFeed: HTMLUListElement;
+  readonly crosshair: HTMLElement;
+  readonly crosshairTop: HTMLElement;
+  readonly crosshairBottom: HTMLElement;
+  readonly crosshairLeft: HTMLElement;
+  readonly crosshairRight: HTMLElement;
+  readonly hitMarker: HTMLElement;
+  readonly healthValue: HTMLElement;
+  readonly teamValue: HTMLElement;
+  readonly healthBarFill: HTMLElement;
+  readonly weaponPanel: HTMLElement;
+  readonly weaponValue: HTMLElement;
+  readonly ammoValue: HTMLElement;
+  readonly reloadBadge: HTMLElement;
+  readonly scoreboard: HTMLElement;
+  readonly redHeading: HTMLElement;
+  readonly blueHeading: HTMLElement;
+  readonly redList: HTMLUListElement;
+  readonly blueList: HTMLUListElement;
+  readonly pausedWrap: HTMLElement;
+  readonly pausedHeading: HTMLElement;
+  readonly pausedActions: HTMLElement;
+  readonly leaveBtn: HTMLButtonElement;
+  readonly elimWrap: HTMLElement;
+  readonly elimInfo: HTMLElement;
+  readonly elimCountdown: HTMLElement;
+  readonly matchEndWrap: HTMLElement;
+  readonly matchEndHeading: HTMLElement;
+  readonly matchEndScore: HTMLElement;
+  readonly matchEndPlayers: HTMLUListElement;
+  readonly matchEndCountdown: HTMLElement;
+  readonly disconnectBanner: HTMLElement;
+  readonly disconnectMsg: HTMLElement;
+  lastPausedState: boolean | null;
+  lastKillFeedKey: string;
+  lastRedKey: string;
+  lastBlueKey: string;
+  lastMatchEndPlayersKey: string;
+}
+
 /**
  * Taktiksel FPS Lobi ve HUD DOM bileşeni.
  * Güvenlik (docs/security.md): Asla innerHTML kullanmaz; yalnızca textContent kullanır.
  * Mimari (docs/architecture.md Yasak 4): Three.js veya scene.ts import etmez.
+ * Performans (H-1): HUD düğümleri kalıcıdır, sıcak yolda (mousemove/30Hz) yıkılıp yeniden kurulmaz.
  */
 export class AppView {
   private nicknameDraft = '';
   private roomCodeDraft = '';
+  private hudDom: HudDomRefs | null = null;
+  private lastHudState: AppState | null = null;
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -25,15 +74,43 @@ export class AppView {
 
   dispose(): void {
     this.unsubscribe();
+    this.hudDom = null;
+    this.lastHudState = null;
     this.root.replaceChildren();
   }
 
   private render(state: AppState): void {
     if (state.status === 'success' || state.status === 'disconnected') {
-      this.renderHud(state);
+      if (this.shouldSkipHudUpdate(state)) {
+        return;
+      }
+      this.lastHudState = state;
+      this.renderHudInPlace(state);
     } else {
+      this.hudDom = null;
+      this.lastHudState = null;
       this.renderLobby(state);
     }
+  }
+
+  /**
+   * H-1: Yalnızca localYawRad / localPitchRad değiştiyse (mousemove) HUD güncellemesi yapılmaz.
+   */
+  private shouldSkipHudUpdate(next: AppState): boolean {
+    const prev = this.lastHudState;
+    if (!prev || !this.hudDom) return false;
+    return (
+      prev.status === next.status &&
+      prev.playerId === next.playerId &&
+      prev.room === next.room &&
+      prev.errorMessage === next.errorMessage &&
+      prev.isLeaving === next.isLeaving &&
+      prev.pointerLocked === next.pointerLocked &&
+      prev.scoreboardOpen === next.scoreboardOpen &&
+      prev.hitMarkerActive === next.hitMarkerActive &&
+      prev.hitMarkerEliminated === next.hitMarkerEliminated &&
+      prev.recoil.pitchRad === next.recoil.pitchRad
+    );
   }
 
   private renderLobby(state: AppState): void {
@@ -196,14 +273,7 @@ export class AppView {
     this.root.replaceChildren(screen);
   }
 
-  private renderHud(state: AppState): void {
-    const room = state.room;
-    const selfPlayer = room?.players.find((p) => p.id === state.playerId) ?? null;
-    const isMatchEnd = room?.matchStatus === 'match_end';
-    const isEliminated = Boolean(selfPlayer && !selfPlayer.alive && !isMatchEnd);
-    const isPaused =
-      state.status === 'success' && !state.pointerLocked && !isEliminated && !isMatchEnd;
-
+  private mountHud(): HudDomRefs {
     const hud = document.createElement('section');
     hud.className = 'hud-screen';
     hud.setAttribute('aria-label', 'Oyun HUD');
@@ -216,353 +286,449 @@ export class AppView {
     redScoreCell.className = 'score-cell red';
     const redLabel = document.createElement('span');
     redLabel.textContent = 'KIRMIZI';
-    const redScoreVal = document.createElement('strong');
-    redScoreVal.id = 'hud-score-red';
-    redScoreVal.className = 'score-value';
-    redScoreVal.textContent = String(room?.scores.red ?? 0);
-    redScoreCell.append(redLabel, redScoreVal);
+    const scoreRed = document.createElement('strong');
+    scoreRed.id = 'hud-score-red';
+    scoreRed.className = 'score-value';
+    redScoreCell.append(redLabel, scoreRed);
 
     const metaCell = document.createElement('div');
     metaCell.className = 'score-meta';
     const codeCaption = document.createElement('span');
-    codeCaption.textContent = `ODA · HEDEF ${room?.scoreLimit ?? 30}`;
-    const codeStrong = document.createElement('strong');
-    codeStrong.id = 'hud-room-code';
-    codeStrong.textContent = room?.roomCode ?? '—';
-    metaCell.append(codeCaption, codeStrong);
+    const roomCode = document.createElement('strong');
+    roomCode.id = 'hud-room-code';
+    metaCell.append(codeCaption, roomCode);
 
     const blueScoreCell = document.createElement('div');
     blueScoreCell.className = 'score-cell blue';
-    const blueScoreVal = document.createElement('strong');
-    blueScoreVal.id = 'hud-score-blue';
-    blueScoreVal.className = 'score-value';
-    blueScoreVal.textContent = String(room?.scores.blue ?? 0);
+    const scoreBlue = document.createElement('strong');
+    scoreBlue.id = 'hud-score-blue';
+    scoreBlue.className = 'score-value';
     const blueLabel = document.createElement('span');
     blueLabel.textContent = 'MAVİ';
-    blueScoreCell.append(blueScoreVal, blueLabel);
+    blueScoreCell.append(scoreBlue, blueLabel);
 
     scorebar.append(redScoreCell, metaCell, blueScoreCell);
     hud.appendChild(scorebar);
 
-    // 2) Sağ Üst Kill-Feed (yalnızca textContent)
+    // 2) Sağ Üst Kill-Feed
     const killFeed = document.createElement('ul');
     killFeed.id = 'kill-feed';
     killFeed.className = 'kill-feed';
     killFeed.setAttribute('aria-label', 'Öldürme Akışı');
-    for (const entry of room?.killFeed ?? []) {
-      const li = document.createElement('li');
-      li.textContent = `${entry.killerNickname} [${entry.weapon}] ${entry.victimNickname}`;
-      killFeed.appendChild(li);
-    }
     hud.appendChild(killFeed);
 
-    // 3) Merkez Dinamik Nişangâh ve Hit-Marker
-    if (selfPlayer?.alive && !isMatchEnd) {
-      const crosshair = document.createElement('div');
-      crosshair.id = 'crosshair';
-      crosshair.className = 'crosshair';
-      crosshair.setAttribute('aria-hidden', 'true');
+    // 3) Dinamik Nişangâh ve Hit-Marker (kalıcı düğümler, görünürlük değişince eklenip çıkarılır)
+    const crosshair = document.createElement('div');
+    crosshair.id = 'crosshair';
+    crosshair.className = 'crosshair';
+    crosshair.setAttribute('aria-hidden', 'true');
+    const crosshairTop = document.createElement('span');
+    crosshairTop.className = 'crosshair-bar top';
+    const crosshairBottom = document.createElement('span');
+    crosshairBottom.className = 'crosshair-bar bottom';
+    const crosshairLeft = document.createElement('span');
+    crosshairLeft.className = 'crosshair-bar left';
+    const crosshairRight = document.createElement('span');
+    crosshairRight.className = 'crosshair-bar right';
+    crosshair.append(crosshairTop, crosshairBottom, crosshairLeft, crosshairRight);
 
-      const gapPx = Math.round(5 + Math.min(18, state.recoil.pitchRad * 65));
-      const topBar = document.createElement('span');
-      topBar.className = 'crosshair-bar top';
-      topBar.style.bottom = `${gapPx}px`;
-
-      const bottomBar = document.createElement('span');
-      bottomBar.className = 'crosshair-bar bottom';
-      bottomBar.style.top = `${gapPx}px`;
-
-      const leftBar = document.createElement('span');
-      leftBar.className = 'crosshair-bar left';
-      leftBar.style.right = `${gapPx}px`;
-
-      const rightBar = document.createElement('span');
-      rightBar.className = 'crosshair-bar right';
-      rightBar.style.left = `${gapPx}px`;
-
-      crosshair.append(topBar, bottomBar, leftBar, rightBar);
-      hud.appendChild(crosshair);
-    }
-
-    if (state.hitMarkerActive) {
-      const hitMarker = document.createElement('div');
-      hitMarker.id = 'hit-marker';
-      hitMarker.className = state.hitMarkerEliminated ? 'hit-marker eliminated' : 'hit-marker';
-      hitMarker.setAttribute('aria-hidden', 'true');
-      hitMarker.textContent = '×';
-      hud.appendChild(hitMarker);
-    }
+    const hitMarker = document.createElement('div');
+    hitMarker.id = 'hit-marker';
+    hitMarker.className = 'hit-marker';
+    hitMarker.setAttribute('aria-hidden', 'true');
+    hitMarker.textContent = '×';
 
     // 4) Alt Sol Can ve Takım
     const vitals = document.createElement('div');
     vitals.className = 'hud-vitals';
     const vitalsRow = document.createElement('div');
     vitalsRow.className = 'vitals-row';
-
-    const healthStrong = document.createElement('strong');
-    healthStrong.id = 'hud-health';
-    healthStrong.className = 'health-number';
-    healthStrong.textContent = selfPlayer ? String(selfPlayer.health) : '0';
-
-    const teamStrong = document.createElement('strong');
-    teamStrong.id = 'hud-team';
-    teamStrong.className = selfPlayer?.team === 'red' ? 'team-red' : 'team-blue';
-    teamStrong.textContent = selfPlayer ? (selfPlayer.team === 'red' ? 'Kırmızı' : 'Mavi') : '—';
-
-    vitalsRow.append(healthStrong, teamStrong);
+    const healthValue = document.createElement('strong');
+    healthValue.id = 'hud-health';
+    healthValue.className = 'health-number';
+    const teamValue = document.createElement('strong');
+    teamValue.id = 'hud-team';
+    vitalsRow.append(healthValue, teamValue);
 
     const barTrack = document.createElement('div');
     barTrack.className = 'health-bar-track';
-    const barFill = document.createElement('div');
-    barFill.className = 'health-bar-fill';
-    barFill.style.width = `${Math.max(0, Math.min(100, selfPlayer?.health ?? 0))}%`;
-    barTrack.appendChild(barFill);
-
+    const healthBarFill = document.createElement('div');
+    healthBarFill.className = 'health-bar-fill';
+    barTrack.appendChild(healthBarFill);
     vitals.append(vitalsRow, barTrack);
     hud.appendChild(vitals);
 
     // 5) Alt Sağ Silah ve Şarjör
     const weaponPanel = document.createElement('div');
     weaponPanel.className = 'hud-weapon-panel';
-
-    const weaponStrong = document.createElement('strong');
-    weaponStrong.id = 'hud-weapon';
-    weaponStrong.className = 'weapon-name';
-    weaponStrong.textContent = selfPlayer?.weapon ?? '—';
-
-    const ammoEl = document.createElement('div');
-    ammoEl.id = 'hud-ammo';
-    ammoEl.className = 'ammo-readout';
-    ammoEl.textContent = selfPlayer ? `${selfPlayer.ammo} / ${selfPlayer.maxAmmo}` : '0 / 0';
-
-    weaponPanel.append(weaponStrong, ammoEl);
-
-    if (selfPlayer?.reloading) {
-      const reloadBadge = document.createElement('span');
-      reloadBadge.id = 'hud-reload-badge';
-      reloadBadge.className = 'reload-badge';
-      reloadBadge.setAttribute('role', 'status');
-      reloadBadge.textContent = 'DOLDURULUYOR…';
-      weaponPanel.appendChild(reloadBadge);
-    }
+    const weaponValue = document.createElement('strong');
+    weaponValue.id = 'hud-weapon';
+    weaponValue.className = 'weapon-name';
+    const ammoValue = document.createElement('div');
+    ammoValue.id = 'hud-ammo';
+    ammoValue.className = 'ammo-readout';
+    weaponPanel.append(weaponValue, ammoValue);
     hud.appendChild(weaponPanel);
 
-    // 6) Tab Skor Tablosu (L-1: #team-list-red ve #team-list-blue DOM'da korunur, Tab kapalıyken CSS/aria-hidden)
-    const scoreboardVisible = state.scoreboardOpen && !isMatchEnd;
+    const reloadBadge = document.createElement('span');
+    reloadBadge.id = 'hud-reload-badge';
+    reloadBadge.className = 'reload-badge';
+    reloadBadge.setAttribute('role', 'status');
+    reloadBadge.textContent = 'DOLDURULUYOR…';
+
+    // 6) Tab Skor Tablosu (DOM'da kalıcı, Tab kapalıyken CSS/aria-hidden)
     const scoreboard = document.createElement('div');
     scoreboard.id = 'scoreboard-overlay';
-    scoreboard.className = scoreboardVisible
-      ? 'scoreboard-overlay'
-      : 'scoreboard-overlay is-hidden';
-    scoreboard.setAttribute('aria-hidden', scoreboardVisible ? 'false' : 'true');
+    scoreboard.className = 'scoreboard-overlay is-hidden';
+    scoreboard.setAttribute('aria-hidden', 'true');
 
-    const redPlayers = room?.players.filter((p) => p.team === 'red') ?? [];
-    const bluePlayers = room?.players.filter((p) => p.team === 'blue') ?? [];
+    const redPanel = document.createElement('div');
+    redPanel.className = 'team-panel';
+    const redHeading = document.createElement('h2');
+    redHeading.className = 'team-red';
+    const redList = document.createElement('ul');
+    redList.id = 'team-list-red';
+    redPanel.append(redHeading, redList);
 
-    scoreboard.append(
-      this.makeTeamPanel('Kırmızı Takım (AK-47)', 'team-list-red', 'team-red', redPlayers),
-      this.makeTeamPanel('Mavi Takım (M4)', 'team-list-blue', 'team-blue', bluePlayers),
-    );
+    const bluePanel = document.createElement('div');
+    bluePanel.className = 'team-panel';
+    const blueHeading = document.createElement('h2');
+    blueHeading.className = 'team-blue';
+    const blueList = document.createElement('ul');
+    blueList.id = 'team-list-blue';
+    bluePanel.append(blueHeading, blueList);
+
+    scoreboard.append(redPanel, bluePanel);
     hud.appendChild(scoreboard);
 
-    // 7) Duraklama Katmanı (paused) — #leave-room-btn burada görünür; oynarken de DOM'da erişilebilir kalır
-    if (isPaused) {
-      const pausedWrap = document.createElement('div');
-      pausedWrap.id = 'paused-overlay';
-      pausedWrap.className = 'center-overlay';
-      pausedWrap.setAttribute('role', 'status');
-
-      const panel = document.createElement('div');
-      panel.className = 'overlay-panel';
-
-      const heading = document.createElement('h2');
-      heading.textContent = `ODA ${room?.roomCode ?? '—'} · HAZIR`;
-
-      const controls = document.createElement('div');
-      controls.className = 'controls-strip';
-      controls.textContent =
-        'WASD: Hareket · Fare: Nişan · Sol Tık: Ateş · R: Doldur · Tab: Skor · Esc: Duraklat';
-
-      const actions = document.createElement('div');
-      actions.className = 'actions-row';
-      actions.style.justifyContent = 'center';
-
-      const playBtn = document.createElement('button');
-      playBtn.type = 'button';
-      playBtn.id = 'resume-play-btn';
-      playBtn.textContent = 'Oyuna Başlamak İçin Tıkla';
-      playBtn.addEventListener('click', () => {
-        this.options.onRequestPlay?.();
-      });
-
-      const leaveBtn = this.makeLeaveButton(state);
-      actions.append(playBtn, leaveBtn);
-      panel.append(heading, controls, actions);
-      pausedWrap.appendChild(panel);
-      hud.appendChild(pausedWrap);
-    } else {
-      // Oynarken veya diğer durumlarda #leave-room-btn erişilebilir kalır
-      const leaveBtn = this.makeLeaveButton(state);
-      leaveBtn.style.position = 'absolute';
-      leaveBtn.style.top = '0.85rem';
-      leaveBtn.style.left = '1rem';
-      leaveBtn.style.pointerEvents = 'auto';
-      hud.appendChild(leaveBtn);
-    }
-
-    // 8) Ölüm / Yeniden Doğma Katmanı (eliminated)
-    if (isEliminated && selfPlayer && room) {
-      const elimWrap = document.createElement('div');
-      elimWrap.id = 'eliminated-overlay';
-      elimWrap.className = 'center-overlay';
-      elimWrap.setAttribute('role', 'status');
-
-      const panel = document.createElement('div');
-      panel.className = 'overlay-panel';
-
-      const heading = document.createElement('h2');
-      heading.className = 'team-red';
-      heading.textContent = 'ELENDİNİZ';
-
-      const remainingSec =
-        selfPlayer.respawnAtMs !== null
-          ? Math.max(0, Math.ceil((selfPlayer.respawnAtMs - room.serverTimeMs) / 1000))
-          : 3;
-
-      const latestKill = [...room.killFeed]
-        .reverse()
-        .find((k) => k.victimNickname === selfPlayer.nickname);
-
-      const info = document.createElement('p');
-      info.textContent = latestKill
-        ? `${latestKill.killerNickname} [${latestKill.weapon}] tarafından elendiniz.`
-        : 'Yeniden doğma bekleniyor…';
-
-      const countdown = document.createElement('p');
-      countdown.id = 'respawn-countdown';
-      countdown.textContent = `${remainingSec} sn içinde yeniden doğacaksınız`;
-
-      panel.append(heading, info, countdown);
-      elimWrap.appendChild(panel);
-      hud.appendChild(elimWrap);
-    }
-
-    // 9) Maç Sonu Katmanı (match_end)
-    if (isMatchEnd && room) {
-      const endWrap = document.createElement('div');
-      endWrap.id = 'match-end-overlay';
-      endWrap.className = 'center-overlay';
-      endWrap.setAttribute('role', 'status');
-
-      const panel = document.createElement('div');
-      panel.className = 'overlay-panel';
-
-      const heading = document.createElement('h2');
-      heading.className = room.winnerTeam === 'red' ? 'team-red' : 'team-blue';
-      heading.textContent =
-        room.winnerTeam === 'red' ? 'KIRMIZI TAKIM KAZANDI!' : 'MAVİ TAKIM KAZANDI!';
-
-      const scoreLine = document.createElement('p');
-      scoreLine.id = 'match-end-score';
-      scoreLine.textContent = `Final Skor: Kırmızı ${room.scores.red} – ${room.scores.blue} Mavi`;
-
-      const resetSec =
-        room.matchResetAtMs !== null
-          ? Math.max(0, Math.ceil((room.matchResetAtMs - room.serverTimeMs) / 1000))
-          : 5;
-
-      const countdown = document.createElement('p');
-      countdown.id = 'match-reset-countdown';
-      countdown.textContent = `Yeni maç ${resetSec} sn içinde başlıyor…`;
-
-      const summaryList = document.createElement('ul');
-      summaryList.id = 'match-end-players';
-      summaryList.style.listStyle = 'none';
-      summaryList.style.padding = '0';
-      summaryList.style.margin = '0';
-      for (const p of room.players) {
-        const li = document.createElement('li');
-        li.textContent = `${p.nickname} (${p.team === 'red' ? 'Kırmızı' : 'Mavi'}) — ${p.kills}K / ${p.deaths}D`;
-        summaryList.appendChild(li);
-      }
-
-      panel.append(heading, scoreLine, summaryList, countdown);
-      endWrap.appendChild(panel);
-      hud.appendChild(endWrap);
-    }
-
-    // 10) Bağlantı Kopması Katmanı (disconnected)
-    if (state.status === 'disconnected') {
-      const banner = document.createElement('div');
-      banner.className = 'disconnect-banner';
-      banner.setAttribute('role', 'alert');
-
-      const msg = document.createElement('span');
-      msg.textContent = state.errorMessage ?? 'Sunucu bağlantısı koptu.';
-
-      const actions = document.createElement('div');
-      actions.className = 'actions-row';
-
-      const retryBtn = document.createElement('button');
-      retryBtn.type = 'button';
-      retryBtn.id = 'retry-btn';
-      retryBtn.textContent = 'Tekrar Dene';
-      retryBtn.addEventListener('click', () => {
-        void this.store.retryLastAction();
-      });
-
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.id = 'back-to-lobby-btn';
-      backBtn.className = 'secondary';
-      backBtn.textContent = 'Lobiye Dön';
-      backBtn.addEventListener('click', () => {
-        this.store.returnToLobby();
-      });
-
-      actions.append(retryBtn, backBtn);
-      banner.append(msg, actions);
-      hud.appendChild(banner);
-    }
-
-    this.root.replaceChildren(hud);
-  }
-
-  private makeLeaveButton(state: AppState): HTMLButtonElement {
+    // 7) Kalıcı Odadan Ayrıl düğmesi + Paused katmanı
     const leaveBtn = document.createElement('button');
     leaveBtn.type = 'button';
     leaveBtn.id = 'leave-room-btn';
     leaveBtn.className = 'danger';
-    leaveBtn.textContent = state.isLeaving ? 'Ayrılınıyor…' : 'Odadan Ayrıl';
-    leaveBtn.disabled = state.isLeaving;
+    leaveBtn.textContent = 'Odadan Ayrıl';
     leaveBtn.addEventListener('click', () => {
       this.store.leaveRoom();
     });
-    return leaveBtn;
+
+    const pausedWrap = document.createElement('div');
+    pausedWrap.id = 'paused-overlay';
+    pausedWrap.className = 'center-overlay';
+    pausedWrap.setAttribute('role', 'status');
+    const pausedPanel = document.createElement('div');
+    pausedPanel.className = 'overlay-panel';
+    const pausedHeading = document.createElement('h2');
+    const controls = document.createElement('div');
+    controls.className = 'controls-strip';
+    controls.textContent =
+      'WASD: Hareket · Fare: Nişan · Sol Tık: Ateş · R: Doldur · Tab: Skor · Esc: Duraklat';
+    const pausedActions = document.createElement('div');
+    pausedActions.className = 'actions-row';
+    pausedActions.style.justifyContent = 'center';
+
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.id = 'resume-play-btn';
+    playBtn.textContent = 'Oyuna Başlamak İçin Tıkla';
+    playBtn.addEventListener('click', () => {
+      this.options.onRequestPlay?.();
+    });
+    pausedActions.append(playBtn);
+    pausedPanel.append(pausedHeading, controls, pausedActions);
+    pausedWrap.appendChild(pausedPanel);
+
+    // 8) Ölüm katmanı (eliminated)
+    const elimWrap = document.createElement('div');
+    elimWrap.id = 'eliminated-overlay';
+    elimWrap.className = 'center-overlay';
+    elimWrap.setAttribute('role', 'status');
+    const elimPanel = document.createElement('div');
+    elimPanel.className = 'overlay-panel';
+    const elimHeading = document.createElement('h2');
+    elimHeading.className = 'team-red';
+    elimHeading.textContent = 'ELENDİNİZ';
+    const elimInfo = document.createElement('p');
+    const elimCountdown = document.createElement('p');
+    elimCountdown.id = 'respawn-countdown';
+    elimPanel.append(elimHeading, elimInfo, elimCountdown);
+    elimWrap.appendChild(elimPanel);
+
+    // 9) Maç sonu katmanı (match_end)
+    const matchEndWrap = document.createElement('div');
+    matchEndWrap.id = 'match-end-overlay';
+    matchEndWrap.className = 'center-overlay';
+    matchEndWrap.setAttribute('role', 'status');
+    const matchEndPanel = document.createElement('div');
+    matchEndPanel.className = 'overlay-panel';
+    const matchEndHeading = document.createElement('h2');
+    const matchEndScore = document.createElement('p');
+    matchEndScore.id = 'match-end-score';
+    const matchEndPlayers = document.createElement('ul');
+    matchEndPlayers.id = 'match-end-players';
+    matchEndPlayers.style.listStyle = 'none';
+    matchEndPlayers.style.padding = '0';
+    matchEndPlayers.style.margin = '0';
+    const matchEndCountdown = document.createElement('p');
+    matchEndCountdown.id = 'match-reset-countdown';
+    matchEndPanel.append(matchEndHeading, matchEndScore, matchEndPlayers, matchEndCountdown);
+    matchEndWrap.appendChild(matchEndPanel);
+
+    // 10) Bağlantı Kopması katmanı (disconnected)
+    const disconnectBanner = document.createElement('div');
+    disconnectBanner.className = 'disconnect-banner';
+    disconnectBanner.setAttribute('role', 'alert');
+    const disconnectMsg = document.createElement('span');
+    const discActions = document.createElement('div');
+    discActions.className = 'actions-row';
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.id = 'retry-btn';
+    retryBtn.textContent = 'Tekrar Dene';
+    retryBtn.addEventListener('click', () => {
+      void this.store.retryLastAction();
+    });
+
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.id = 'back-to-lobby-btn';
+    backBtn.className = 'secondary';
+    backBtn.textContent = 'Lobiye Dön';
+    backBtn.addEventListener('click', () => {
+      this.store.returnToLobby();
+    });
+
+    discActions.append(retryBtn, backBtn);
+    disconnectBanner.append(disconnectMsg, discActions);
+
+    this.root.replaceChildren(hud);
+
+    return {
+      hud,
+      scoreRed,
+      scoreBlue,
+      codeCaption,
+      roomCode,
+      killFeed,
+      crosshair,
+      crosshairTop,
+      crosshairBottom,
+      crosshairLeft,
+      crosshairRight,
+      hitMarker,
+      healthValue,
+      teamValue,
+      healthBarFill,
+      weaponPanel,
+      weaponValue,
+      ammoValue,
+      reloadBadge,
+      scoreboard,
+      redHeading,
+      blueHeading,
+      redList,
+      blueList,
+      pausedWrap,
+      pausedHeading,
+      pausedActions,
+      leaveBtn,
+      elimWrap,
+      elimInfo,
+      elimCountdown,
+      matchEndWrap,
+      matchEndHeading,
+      matchEndScore,
+      matchEndPlayers,
+      matchEndCountdown,
+      disconnectBanner,
+      disconnectMsg,
+      lastPausedState: null,
+      lastKillFeedKey: '',
+      lastRedKey: '',
+      lastBlueKey: '',
+      lastMatchEndPlayersKey: '',
+    };
   }
 
-  private makeTeamPanel(
-    heading: string,
-    listId: string,
-    colorClass: string,
-    players: readonly PlayerSnapshot[],
-  ): HTMLElement {
-    const panel = document.createElement('div');
-    panel.className = 'team-panel';
+  private renderHudInPlace(state: AppState): void {
+    const dom = this.hudDom ?? (this.hudDom = this.mountHud());
+    const room = state.room;
+    const selfPlayer = room?.players.find((p) => p.id === state.playerId) ?? null;
+    const isMatchEnd = room?.matchStatus === 'match_end';
+    const isEliminated = Boolean(selfPlayer && !selfPlayer.alive && !isMatchEnd);
+    const isPaused =
+      state.status === 'success' && !state.pointerLocked && !isEliminated && !isMatchEnd;
 
-    const h2 = document.createElement('h2');
-    h2.className = colorClass;
-    h2.textContent = `${heading} (${players.length})`;
+    // 1) Skor & Oda Kodu
+    dom.scoreRed.textContent = String(room?.scores.red ?? 0);
+    dom.scoreBlue.textContent = String(room?.scores.blue ?? 0);
+    dom.codeCaption.textContent = `ODA · HEDEF ${room?.scoreLimit ?? 30}`;
+    dom.roomCode.textContent = room?.roomCode ?? '—';
 
-    const ul = document.createElement('ul');
-    ul.id = listId;
-    for (const player of players) {
-      const li = document.createElement('li');
-      li.textContent = `${player.nickname} — ${player.weapon} · ${player.kills}K/${player.deaths}D (${player.health} HP)`;
-      ul.appendChild(li);
+    // 2) Kill-Feed (yalnızca değiştiğinde güncelle)
+    const entries: readonly KillFeedEntry[] = room?.killFeed ?? [];
+    const killFeedKey = entries
+      .map((e) => `${e.id}:${e.killerNickname}:${e.weapon}:${e.victimNickname}`)
+      .join('|');
+    if (killFeedKey !== dom.lastKillFeedKey) {
+      dom.lastKillFeedKey = killFeedKey;
+      const items = entries.map((entry) => {
+        const li = document.createElement('li');
+        li.textContent = `${entry.killerNickname} [${entry.weapon}] ${entry.victimNickname}`;
+        return li;
+      });
+      dom.killFeed.replaceChildren(...items);
     }
 
-    panel.append(h2, ul);
-    return panel;
+    // 3) Dinamik Nişangâh ve Hit-Marker
+    const showCrosshair = Boolean(selfPlayer?.alive && !isMatchEnd);
+    this.syncChildPresence(dom.hud, dom.crosshair, showCrosshair);
+    if (showCrosshair) {
+      const gapPx = `${Math.round(5 + Math.min(18, state.recoil.pitchRad * 65))}px`;
+      dom.crosshairTop.style.bottom = gapPx;
+      dom.crosshairBottom.style.top = gapPx;
+      dom.crosshairLeft.style.right = gapPx;
+      dom.crosshairRight.style.left = gapPx;
+    }
+
+    this.syncChildPresence(dom.hud, dom.hitMarker, state.hitMarkerActive);
+    if (state.hitMarkerActive) {
+      dom.hitMarker.className = state.hitMarkerEliminated ? 'hit-marker eliminated' : 'hit-marker';
+    }
+
+    // 4) Can & Takım
+    dom.healthValue.textContent = selfPlayer ? String(selfPlayer.health) : '0';
+    dom.teamValue.className = selfPlayer?.team === 'red' ? 'team-red' : 'team-blue';
+    dom.teamValue.textContent = selfPlayer
+      ? selfPlayer.team === 'red'
+        ? 'Kırmızı'
+        : 'Mavi'
+      : '—';
+    dom.healthBarFill.style.width = `${Math.max(0, Math.min(100, selfPlayer?.health ?? 0))}%`;
+
+    // 5) Silah & Şarjör
+    dom.weaponValue.textContent = selfPlayer?.weapon ?? '—';
+    dom.ammoValue.textContent = selfPlayer ? `${selfPlayer.ammo} / ${selfPlayer.maxAmmo}` : '0 / 0';
+    this.syncChildPresence(dom.weaponPanel, dom.reloadBadge, Boolean(selfPlayer?.reloading));
+
+    // 6) Tab Skor Tablosu (kalıcı DOM düğümleri)
+    const scoreboardVisible = state.scoreboardOpen && !isMatchEnd;
+    dom.scoreboard.className = scoreboardVisible
+      ? 'scoreboard-overlay'
+      : 'scoreboard-overlay is-hidden';
+    dom.scoreboard.setAttribute('aria-hidden', scoreboardVisible ? 'false' : 'true');
+
+    const redPlayers = room?.players.filter((p) => p.team === 'red') ?? [];
+    const bluePlayers = room?.players.filter((p) => p.team === 'blue') ?? [];
+    dom.redHeading.textContent = `Kırmızı Takım (AK-47) (${redPlayers.length})`;
+    dom.blueHeading.textContent = `Mavi Takım (M4) (${bluePlayers.length})`;
+
+    const redKey = this.playersKey(redPlayers);
+    if (redKey !== dom.lastRedKey) {
+      dom.lastRedKey = redKey;
+      dom.redList.replaceChildren(...this.buildPlayerItems(redPlayers));
+    }
+
+    const blueKey = this.playersKey(bluePlayers);
+    if (blueKey !== dom.lastBlueKey) {
+      dom.lastBlueKey = blueKey;
+      dom.blueList.replaceChildren(...this.buildPlayerItems(bluePlayers));
+    }
+
+    // 7) Odadan Ayrıl düğmesi ve Paused katmanı (düğüm kimliği ve klavye odağı korunur)
+    dom.leaveBtn.textContent = state.isLeaving ? 'Ayrılınıyor…' : 'Odadan Ayrıl';
+    dom.leaveBtn.disabled = state.isLeaving;
+    dom.pausedHeading.textContent = `ODA ${room?.roomCode ?? '—'} · HAZIR`;
+
+    if (dom.lastPausedState !== isPaused) {
+      dom.lastPausedState = isPaused;
+      if (isPaused) {
+        dom.leaveBtn.style.position = '';
+        dom.leaveBtn.style.top = '';
+        dom.leaveBtn.style.left = '';
+        dom.leaveBtn.style.pointerEvents = '';
+        dom.pausedActions.appendChild(dom.leaveBtn);
+        this.syncChildPresence(dom.hud, dom.pausedWrap, true);
+      } else {
+        this.syncChildPresence(dom.hud, dom.pausedWrap, false);
+        dom.leaveBtn.style.position = 'absolute';
+        dom.leaveBtn.style.top = '0.85rem';
+        dom.leaveBtn.style.left = '1rem';
+        dom.leaveBtn.style.pointerEvents = 'auto';
+        dom.hud.appendChild(dom.leaveBtn);
+      }
+    }
+
+    // 8) Ölüm katmanı
+    this.syncChildPresence(dom.hud, dom.elimWrap, isEliminated);
+    if (isEliminated && selfPlayer && room) {
+      const remainingSec =
+        selfPlayer.respawnAtMs !== null
+          ? Math.max(0, Math.ceil((selfPlayer.respawnAtMs - room.serverTimeMs) / 1000))
+          : 3;
+      const latestKill = [...room.killFeed]
+        .reverse()
+        .find((k) => k.victimNickname === selfPlayer.nickname);
+      dom.elimInfo.textContent = latestKill
+        ? `${latestKill.killerNickname} [${latestKill.weapon}] tarafından elendiniz.`
+        : 'Yeniden doğma bekleniyor…';
+      dom.elimCountdown.textContent = `${remainingSec} sn içinde yeniden doğacaksınız`;
+    }
+
+    // 9) Maç sonu katmanı
+    this.syncChildPresence(dom.hud, dom.matchEndWrap, Boolean(isMatchEnd && room));
+    if (isMatchEnd && room) {
+      dom.matchEndHeading.className = room.winnerTeam === 'red' ? 'team-red' : 'team-blue';
+      dom.matchEndHeading.textContent =
+        room.winnerTeam === 'red' ? 'KIRMIZI TAKIM KAZANDI!' : 'MAVİ TAKIM KAZANDI!';
+      dom.matchEndScore.textContent = `Final Skor: Kırmızı ${room.scores.red} – ${room.scores.blue} Mavi`;
+      const resetSec =
+        room.matchResetAtMs !== null
+          ? Math.max(0, Math.ceil((room.matchResetAtMs - room.serverTimeMs) / 1000))
+          : 5;
+      dom.matchEndCountdown.textContent = `Yeni maç ${resetSec} sn içinde başlıyor…`;
+
+      const matchPlayersKey = this.playersKey(room.players);
+      if (matchPlayersKey !== dom.lastMatchEndPlayersKey) {
+        dom.lastMatchEndPlayersKey = matchPlayersKey;
+        const items = room.players.map((p) => {
+          const li = document.createElement('li');
+          li.textContent = `${p.nickname} (${p.team === 'red' ? 'Kırmızı' : 'Mavi'}) — ${p.kills}K / ${p.deaths}D`;
+          return li;
+        });
+        dom.matchEndPlayers.replaceChildren(...items);
+      }
+    }
+
+    // 10) Bağlantı kopması katmanı
+    const isDisconnected = state.status === 'disconnected';
+    this.syncChildPresence(dom.hud, dom.disconnectBanner, isDisconnected);
+    if (isDisconnected) {
+      dom.disconnectMsg.textContent = state.errorMessage ?? 'Sunucu bağlantısı koptu.';
+    }
+  }
+
+  private syncChildPresence(parent: HTMLElement, child: HTMLElement, present: boolean): void {
+    if (present) {
+      if (child.parentElement !== parent) {
+        parent.appendChild(child);
+      }
+    } else if (child.parentElement === parent) {
+      child.remove();
+    }
+  }
+
+  private playersKey(players: readonly PlayerSnapshot[]): string {
+    return players
+      .map((p) => `${p.id}:${p.nickname}:${p.weapon}:${p.kills}:${p.deaths}:${p.health}`)
+      .join('|');
+  }
+
+  private buildPlayerItems(players: readonly PlayerSnapshot[]): HTMLLIElement[] {
+    return players.map((player) => {
+      const li = document.createElement('li');
+      li.textContent = `${player.nickname} — ${player.weapon} · ${player.kills}K/${player.deaths}D (${player.health} HP)`;
+      return li;
+    });
   }
 }
