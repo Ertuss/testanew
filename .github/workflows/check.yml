@@ -1,9 +1,6 @@
 name: check
 on:
-  push:
-    branches: ['**']   # with tags-ignore alone, GitHub would run on no branch push
-    tags-ignore: ['spec/**', 'adr/**']   # number reservations (scripts/number), not releases
-  pull_request:
+  workflow_dispatch:   # manuel çalıştırma; tam yeşil kanıtı yerel ./scripts/check (docs/testing.md)
 
 jobs:
   doctor:
