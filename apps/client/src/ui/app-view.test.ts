@@ -500,5 +500,23 @@ describe('AppView tactical FPS HUD & combat states (Spec 0002 AC-7, AC-8)', () =
     expect(root.querySelector('#resume-play-btn')).toBe(resumeBtnBefore);
     expect(root.querySelector('#leave-room-btn')).toBe(leaveBtnBefore);
     expect(document.activeElement).toBe(resumeBtnBefore);
+
+    // Copy room code button is keyboard-accessible inside paused overlay (L-1)
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          copied = text;
+          return Promise.resolve();
+        },
+      },
+    });
+    const copyBtn = root.querySelector<HTMLButtonElement>('#copy-room-code-btn')!;
+    expect(copyBtn).not.toBeNull();
+    copyBtn.click();
+    await Promise.resolve();
+    expect(copied).toBe('KEEP01');
+    expect(root.querySelector('#copy-room-status')?.textContent).toBe('Oda kodu kopyalandı: KEEP01');
   });
 });

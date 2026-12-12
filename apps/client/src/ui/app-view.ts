@@ -33,6 +33,7 @@ interface HudDomRefs {
   readonly pausedWrap: HTMLElement;
   readonly pausedHeading: HTMLElement;
   readonly pausedActions: HTMLElement;
+  readonly copyStatus: HTMLElement;
   readonly leaveBtn: HTMLButtonElement;
   readonly elimWrap: HTMLElement;
   readonly elimInfo: HTMLElement;
@@ -433,8 +434,38 @@ export class AppView {
     playBtn.addEventListener('click', () => {
       this.options.onRequestPlay?.();
     });
-    pausedActions.append(playBtn);
-    pausedPanel.append(pausedHeading, controls, pausedActions);
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.id = 'copy-room-code-btn';
+    copyBtn.className = 'secondary';
+    copyBtn.textContent = 'Oda Kodunu Kopyala';
+
+    const copyStatus = document.createElement('p');
+    copyStatus.id = 'copy-room-status';
+    copyStatus.setAttribute('role', 'status');
+    copyStatus.style.minHeight = '1.1rem';
+
+    copyBtn.addEventListener('click', () => {
+      const code = this.store.getState().room?.roomCode;
+      if (!code) return;
+      const clipboard = navigator.clipboard;
+      if (clipboard && typeof clipboard.writeText === 'function') {
+        void clipboard.writeText(code).then(
+          () => {
+            copyStatus.textContent = `Oda kodu kopyalandı: ${code}`;
+          },
+          () => {
+            copyStatus.textContent = `Oda kodu: ${code}`;
+          },
+        );
+      } else {
+        copyStatus.textContent = `Oda kodu: ${code}`;
+      }
+    });
+
+    pausedActions.append(playBtn, copyBtn);
+    pausedPanel.append(pausedHeading, controls, pausedActions, copyStatus);
     pausedWrap.appendChild(pausedPanel);
 
     // 8) Ölüm katmanı (eliminated)
@@ -531,6 +562,7 @@ export class AppView {
       pausedWrap,
       pausedHeading,
       pausedActions,
+      copyStatus,
       leaveBtn,
       elimWrap,
       elimInfo,
