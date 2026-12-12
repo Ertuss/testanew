@@ -517,6 +517,7 @@ export class AppStateStore {
         this.setState(this.emptyBaseState());
         break;
       case 'error':
+        // Aktif odadayken sunucu hatası gelirse soketi kapatarak sunucu oturumuyla uyumsuzluk (ALREADY_IN_ROOM) önlenir.
         if (this.state.status === 'success') {
           this.transport.disconnect();
         }

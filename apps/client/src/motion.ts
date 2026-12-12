@@ -11,8 +11,6 @@ export const MAX_FPS = 120;
 export const MIN_FRAME_INTERVAL_MS = 1000 / MAX_FPS;
 /** rAF zaman damgası titremesi için tolerans (ms). */
 export const FRAME_JITTER_TOLERANCE_MS = 1;
-export const PING_GOOD_MAX_MS = 59;
-export const PING_WARN_MAX_MS = 120;
 export const FOOTSTEP_STRIDE_M = 2.15;
 export const RECONCILE_SNAP_DISTANCE_M = 2.5;
 export const REMOTE_SNAP_DISTANCE_M = 3.0;

@@ -375,10 +375,6 @@ export class ArenaViewport {
     return this.rafId !== null;
   }
 
-  updateFromState(room: RoomSnapshot | null, view: FirstPersonViewState): void {
-    this.syncRenderedFrame(room ? room.players : [], room, view);
-  }
-
   syncRenderedFrame(
     renderedPlayers: readonly PlayerSnapshot[],
     room: RoomSnapshot | null,
