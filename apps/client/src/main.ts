@@ -3,6 +3,7 @@ import { SERVER_TICK_MS, type RoomSnapshot } from '@fps/shared';
 import { SoundEngine } from './audio.js';
 import { bindGameControls, type BoundGameControls } from './input.js';
 import {
+  canLocalPlayerMove,
   LocalMotionPredictor,
   MAX_FPS,
   RemotePlayerInterpolator,
@@ -81,8 +82,10 @@ const viewport = new ArenaViewport({
 
     const dtSec = elapsedMs / 1000;
     const self = state.room.players.find((p) => p.id === state.playerId) ?? null;
-    const canMove = Boolean(
-      state.pointerLocked && self?.alive && state.room.matchStatus === 'active',
+    const canMove = canLocalPlayerMove(
+      state.pointerLocked,
+      Boolean(self?.alive),
+      state.room.matchStatus,
     );
     const move = controls?.getMovementInput() ?? { moveForward: 0, moveRight: 0 };
 

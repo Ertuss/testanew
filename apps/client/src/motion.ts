@@ -1,5 +1,6 @@
 import {
   normalizeYaw,
+  type MatchStatus,
   resolveMovement,
   type MovementInput,
   type PlayerSnapshot,
@@ -208,6 +209,18 @@ export class LocalMotionPredictor {
 
     return { position: this.position, footstepTriggered };
   }
+}
+
+/**
+ * Yerel hareket ve adım sesi yalnızca kilitli imleç, canlı oyuncu ve aktif maçta mümkündür
+ * (`paused`, ölü veya `match_end` iken yürüme/adım sesi yok — AC-6).
+ */
+export function canLocalPlayerMove(
+  pointerLocked: boolean,
+  selfAlive: boolean,
+  matchStatus: MatchStatus | null,
+): boolean {
+  return pointerLocked && selfAlive && matchStatus === 'active';
 }
 
 export interface RenderFrameSelection {

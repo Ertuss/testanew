@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TEAM_YAW, type PlayerSnapshot } from '@fps/shared';
 import {
+  canLocalPlayerMove,
   classifyPing,
   FramePacer,
   LocalMotionPredictor,
@@ -191,5 +192,33 @@ describe('selectRenderFrame (H-1: rAF kapalı statik mod)', () => {
     predictor.syncFromServer(deadSelf.position, true);
     const frame = selectRenderFrame([deadSelf], 'self', true, predictor, interpolator);
     expect(frame.predictedPosition).toBeNull();
+  });
+});
+
+describe('canLocalPlayerMove (L-3, AC-6)', () => {
+  it('allows movement and footsteps only when pointer-locked, alive and the match is active', () => {
+    expect(canLocalPlayerMove(true, true, 'active')).toBe(true);
+    // paused (imleç kilidi yok)
+    expect(canLocalPlayerMove(false, true, 'active')).toBe(false);
+    // ölü
+    expect(canLocalPlayerMove(true, false, 'active')).toBe(false);
+    // match_end
+    expect(canLocalPlayerMove(true, true, 'match_end')).toBe(false);
+    // oda yok
+    expect(canLocalPlayerMove(true, true, null)).toBe(false);
+  });
+
+  it('emits no footstep when the derived canMove is false even with movement input', () => {
+    const predictor = new LocalMotionPredictor();
+    predictor.syncFromServer({ x: 0, y: 0, z: 0 }, true);
+    const canMove = canLocalPlayerMove(true, true, 'match_end');
+    let footsteps = 0;
+    for (let i = 0; i < 240; i += 1) {
+      if (predictor.step({ moveForward: 1, moveRight: 0, yawRad: 0 }, 1 / 120, canMove).footstepTriggered) {
+        footsteps += 1;
+      }
+    }
+    expect(footsteps).toBe(0);
+    expect(predictor.getPosition()).toEqual({ x: 0, y: 0, z: 0 });
   });
 });
