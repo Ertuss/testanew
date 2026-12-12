@@ -1,18 +1,28 @@
 # Testing
 
-> **Template — filled during bootstrap.**
-
 ## The contract
 - Every acceptance criterion maps to at least one test (criterion ↔ test map lives in the plan).
 - Tests assert **behavior**, not implementation details or mere status codes.
 - The whole suite runs inside `scripts/check` — one command, everywhere.
 
 ## Frameworks & layout
-<!-- Test framework(s), where tests live, naming pattern. -->
+- **Test çerçevesi:** **Vitest 3.x** (tek seferlik `--run` modu; watch modu `scripts/check` içinde asla kullanılmaz).
+- **Yerleşim ve adlandırma:**
+  - Birim ve bileşen testleri (`[fast]`): `packages/*/src/**/*.test.ts` ve `apps/*/src/**/*.test.ts` (istemci HUD/lobi bileşen testleri Vitest + `jsdom` ortamında çalışır).
+  - Ağ entegrasyon testleri (tam `check`): `apps/server/tests/**/*.integration.test.ts` (her test kendi yetkili WebSocket sunucusunu rastgele boş port `:0` üzerinde başlatır ve `afterEach`/`afterAll` içinde kapatır).
+- **İki hız bölünmesi (kural 4 — seçiciyle bölme):**
+  - `unit [fast]`: `--exclude '**/*.integration.test.ts'` (tüm birim + bileşen + mimari sınır testleri; yeni eklenen standart testler otomatik olarak burada çalışır).
+  - `integration` (yalnızca tam `check`): `'**/*.integration.test.ts'` (tümleşik küme: `unit ∪ integration = tüm testler`).
+- **Determinizm uygulaması:**
+  - Simülasyon ve geri tepme testleri enjekte edilebilir saat (`Clock`), sabit tick adımı (`dt`), sabit RNG tohumu (`seed`) ve `TZ=UTC` ile çalışır.
+  - İstemci tarafı test modunda (`?testMode=1` / `VITE_TEST_MODE=1`) CSS animasyon/geçişleri kapatılır (`prefers-reduced-motion: reduce`), sabit yerel ayar (`tr-TR`) ve sabit başlangıç sahne durumu kullanılır.
 
 ## What must be tested
-<!-- e.g. every business rule (BR-n), every boundary/forbidden dependency; the e2e journeys and
-     budget, if the project has e2e at all (Test layers). -->
+- **İş kuralları (BR-1..BR-6):** Oda kapasitesi (10 oyuncu / `ROOM_FULL`), eşit takım dağıtımı (Kırmızı/Mavi fark ≤ 1), `AK-47` / `M4` silah havuzu ve takıma özgü deterministik geri tepme eğrileri, dost ateşi engeli, can/ölüm/3 sn respawn akışı, 30 skor maç bitişi ve yeni maça sıfırlama.
+- **Mimari sınırlar:** `docs/architecture.md` içindeki 4 yasak modül bağımlılığını doğrulayan test/lint denetimi.
+- **Güvenlik sınırları:** WebSocket mesaj şema/boyut doğrulaması, sunucu dışı hasar/skor manipülasyonunun reddi, takma ad XSS kaçışı (`textContent`), oturum izolasyonu.
+- **UI / HUD durumları:** Lobi (oda oluştur/katıl/hata), takım listesi, can/mermi HUD ve skor tablosu durumları Vitest + `jsdom` bileşen testleriyle kanıtlanır; görsel doğrulama VERIFY aşamasında deterministik modda alınan ekran görüntüleriyle yapılır.
+- **Tarayıcı E2E:** **MVP'de E2E yok.** *(İleride kritik bir tarayıcı yolculuğu için E2E eklenirse yolculuk listesi, dakika bütçesi, araç ve yaşam döngüsü sahibi burada tanımlanır.)*
 
 ## Test layers
 1. **The cheapest test that proves the criterion.** Unit first, then component or integration
@@ -178,5 +188,4 @@ clock, time zone, locale and random seeds are fixed; third-party services are re
 A test that measures or asserts while an animation runs is waiting on time, not on state — its
 result depends on the machine's speed. Turn motion off in both places the stack offers: the test
 tool's setting (e.g. a reduced-motion preference) and the app's own switch for test builds.
-Bootstrap records how this stack does it under "Frameworks & layout"; a decision that is not
-obvious gets an ADR.
+Bu yığındaki uygulama ayrıntıları yukarıda "Frameworks & layout" altında kayıtlıdır.

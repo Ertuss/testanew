@@ -1,39 +1,43 @@
 # Conventions
 
-> **Template — filled during bootstrap.** Only rules that are real: every rule here should be
-> either enforced by tooling (preferred) or checked in review. Aspirations don't belong here.
-
 ## Language
-<!-- Set at bootstrap (step 0) and mirrored in AGENTS.md. Changing it later is allowed — edit both
-     places; existing documents are not translated retroactively. -->
-- Chat language (interviews, sessions): <!-- e.g. Turkish -->
-- Document language (docs/, specs, plans, ADRs, review and verify reports): <!-- e.g. Turkish -->
+- Chat language (interviews, sessions): Turkish (`tr`)
+- Document language (docs/, specs, plans, ADRs, review and verify reports): Turkish (`tr`)
 - Always English (protocol, not prose): ANEW core files, template headings and field labels,
   `Status:` values (Draft / Approved / In progress / Shipped), `Approved by / on:`, `Source:`.
-- Code identifiers, branch names, commit messages: <!-- default English; decide consciously -->
-- Agent messages (handoff summaries, refusals, `Next:` lines): chat language; command names, file
+- Code identifiers, branch names, commit messages: English (`WeaponPool`, `roomId`, `feat(weapons): ...`); kullanıcıya görünen arayüz (UI/HUD) metinleri Türkçe.
+- Agent messages (handoff summaries, refusals, `Next:` lines): Turkish (`tr`); command names, file
   paths and protocol fields verbatim.
 
 ## Language & framework versions
-<!-- Pin what matters. -->
+- Runtime: **Node.js 24 LTS** (geliştirme ortamı `v24.18.0`) + **npm 11** workspaces
+- Language: **TypeScript 5.x** (`strict: true`, `noUncheckedIndexedAccess: true`)
+- Client 3D / build: **Three.js 0.17x** (WebGL2) + **Vite 6.x** + saf TypeScript/HTML/CSS HUD
+- Server network: **ws 8.x** (Node.js yetkili WebSocket sunucusu)
+- Test & lint: **Vitest 3.x** (`jsdom` bileşen testleri dahil) + **ESLint 9.x**
 
 ## Naming
-<!-- Files, types, tests, branches — whatever the team must keep consistent. -->
+- Dosyalar: `kebab-case.ts` (birim/bileşen testleri `*.test.ts`, WebSocket entegrasyon testleri `*.integration.test.ts`).
+- Tipler, arayüzler, sınıflar: `PascalCase` (`WeaponDefinition`, `RoomState`).
+- Değişkenler ve fonksiyonlar: `camelCase` (`assignTeam`, `recoilPitch`).
+- Sabitler ve hata kodları: `UPPER_SNAKE_CASE` (`MAX_PLAYERS_PER_ROOM`, `ROOM_FULL`).
+- Ağ protokol mesaj türleri: `snake_case` (`join_room`, `hit_confirm`, `match_end`).
 
 ## Error handling
-<!-- The one blessed pattern. What never leaks to users. -->
+- Alan ve iş kuralı hataları (ör. `ROOM_FULL`, `ROOM_NOT_FOUND`, `INVALID_NICKNAME`, `INVALID_MESSAGE`) tipli sonuç nesnesi (`Result<T, DomainError>`) ve sabit hata kodu ile döndürülür; `throw` yalnızca beklenmeyen program/sistem hataları için kullanılır.
+- İstemciye asla stack trace, dosya yolu veya başka oyuncuların IP adresi gönderilmez; yalnızca tipli hata kodu ve kullanıcıya uygun Türkçe mesaj iletilir.
 
 ## Data rules
-<!-- e.g. money/percentages use decimal types; timestamps are UTC; IDs are ... -->
+- **Birimler:** Mesafe **metre (`m`)**, zaman ve süre **milisaniye (`ms`)**, kamera/nişan/geri tepme açıları **radyan (`rad`)**.
+- **Zaman ve simülasyon:** Tüm zaman damgaları UTC epoch milisaniye (`number`). Oyun simülasyonu sabit `dt` tick adımıyla (20–30 Hz) ilerler; `Date.now()` doğrudan fizik/oyun kurallarına gömülmez, saat (`Clock`) dışarıdan enjekte edilir.
+- **Kimlikler:** Oda kodu 6 karakterlik büyük harf/rakam okunabilir koddur (`0`, `O`, `1`, `I` hariç); oyuncu oturum kimliği sunucu üretimi `crypto.randomUUID()` değeridir.
+- **Silah havuzu:** Tüm silah ve geri tepme katsayıları `packages/shared` içindeki tek silah havuzu tablosunda tanımlanır; kod içinde dağınık sihirli sayılar kullanılmaz.
 
 ## Known traps
-<!-- Starts empty. One line per trap of this stack that a builder can know up front:
-     "<trap> — <what to do instead> — from <spec/finding>". A line is added when triage marks a
-     finding real and the reviewer says a build-time rule would have caught it; the human
-     approves it at triage as Amendment A-n and the Developer writes it in the fix round.
-     Builders read this section before the first plan step.
-     A trap that tooling can catch moves to "Enforced by tooling" instead. -->
+<!-- Boş başlatıldı. Yalnızca inceleme/triage sürecinde gerçek bulgu olarak doğrulanan yığın tuzakları eklenir:
+     "<tuzak> — <bunun yerine ne yapılmalı> — <spec/bulgu kaynağından>". -->
 
 ## Enforced by tooling
-<!-- List what the compiler/linter/analyzers already enforce, so review doesn't re-litigate it.
-Wire new rules into `scripts/check` whenever possible — prose is advice, tooling is law. -->
+- `tsc --noEmit`: `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes` uyumlu tip güvenliği.
+- `ESLint 9`: kullanılmayan değişkenler, yasak modül bağımlılık sınırları (`docs/architecture.md`), temel TypeScript kuralları.
+- `Vitest`: iş kuralları, geri tepme determinizmi ve modül sınır kuralları `scripts/check` içinde otomatik denetlenir.
