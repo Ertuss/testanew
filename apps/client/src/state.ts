@@ -1,6 +1,13 @@
 import {
+  applyRecoilShot,
+  clampPitch,
+  createRecoilState,
   ERROR_MESSAGES_TR,
+  getTeamWeapon,
+  normalizeYaw,
+  recoverRecoil,
   validateNickname,
+  type RecoilState,
   type RoomSnapshot,
   type ServerMessage,
 } from '@fps/shared';
@@ -19,9 +26,18 @@ export interface AppState {
   readonly errorMessage: string | null;
   readonly lastAction: LastAction | null;
   readonly isLeaving: boolean;
+  readonly pointerLocked: boolean;
+  readonly scoreboardOpen: boolean;
+  readonly hitMarkerActive: boolean;
+  readonly hitMarkerEliminated: boolean;
+  readonly localYawRad: number;
+  readonly localPitchRad: number;
+  readonly recoil: RecoilState;
 }
 
 export type StateListener = (state: AppState) => void;
+
+const HIT_MARKER_DURATION_MS = 180;
 
 export class AppStateStore {
   private state: AppState = {
@@ -31,8 +47,17 @@ export class AppStateStore {
     errorMessage: null,
     lastAction: null,
     isLeaving: false,
+    pointerLocked: false,
+    scoreboardOpen: false,
+    hitMarkerActive: false,
+    hitMarkerEliminated: false,
+    localYawRad: 0,
+    localPitchRad: 0,
+    recoil: createRecoilState(),
   };
 
+  private lastShotAtMs = -Infinity;
+  private hitMarkerTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<StateListener>();
   private readonly unsubMessage: () => void;
   private readonly unsubDisconnect: () => void;
@@ -58,24 +83,18 @@ export class AppStateStore {
     const nick = validateNickname(rawNickname);
     if (!nick.ok) {
       this.setState({
+        ...this.emptyBaseState(),
         status: 'error',
-        playerId: null,
-        room: null,
         errorMessage: nick.error.message,
-        lastAction: null,
-        isLeaving: false,
       });
       return;
     }
 
     const action: LastAction = { kind: 'create_room', nickname: nick.value };
     this.setState({
+      ...this.emptyBaseState(),
       status: 'loading',
-      playerId: null,
-      room: null,
-      errorMessage: null,
       lastAction: action,
-      isLeaving: false,
     });
 
     try {
@@ -83,12 +102,10 @@ export class AppStateStore {
       this.transport.send({ type: 'create_room', nickname: nick.value });
     } catch {
       this.setState({
+        ...this.emptyBaseState(),
         status: 'error',
-        playerId: null,
-        room: null,
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
         lastAction: action,
-        isLeaving: false,
       });
     }
   }
@@ -97,12 +114,9 @@ export class AppStateStore {
     const nick = validateNickname(rawNickname);
     if (!nick.ok) {
       this.setState({
+        ...this.emptyBaseState(),
         status: 'error',
-        playerId: null,
-        room: null,
         errorMessage: nick.error.message,
-        lastAction: null,
-        isLeaving: false,
       });
       return;
     }
@@ -115,12 +129,9 @@ export class AppStateStore {
     };
 
     this.setState({
+      ...this.emptyBaseState(),
       status: 'loading',
-      playerId: null,
-      room: null,
-      errorMessage: null,
       lastAction: action,
-      isLeaving: false,
     });
 
     try {
@@ -132,12 +143,10 @@ export class AppStateStore {
       });
     } catch {
       this.setState({
+        ...this.emptyBaseState(),
         status: 'error',
-        playerId: null,
-        room: null,
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
         lastAction: action,
-        isLeaving: false,
       });
     }
   }
@@ -147,7 +156,7 @@ export class AppStateStore {
       if (this.state.isLeaving) {
         return;
       }
-      this.setState({ ...this.state, isLeaving: true });
+      this.setState({ ...this.state, isLeaving: true, pointerLocked: false });
       try {
         this.transport.send({ type: 'leave_room' });
       } catch {
@@ -159,15 +168,9 @@ export class AppStateStore {
   }
 
   returnToLobby(): void {
+    this.clearHitMarkerTimer();
     this.transport.disconnect();
-    this.setState({
-      status: 'empty',
-      playerId: null,
-      room: null,
-      errorMessage: null,
-      lastAction: null,
-      isLeaving: false,
-    });
+    this.setState(this.emptyBaseState());
   }
 
   async retryLastAction(): Promise<void> {
@@ -183,15 +186,151 @@ export class AppStateStore {
     }
   }
 
+  setPointerLocked(locked: boolean): void {
+    if (this.state.pointerLocked === locked) return;
+    this.setState({ ...this.state, pointerLocked: locked });
+  }
+
+  setScoreboardOpen(open: boolean): void {
+    if (this.state.scoreboardOpen === open) return;
+    this.setState({ ...this.state, scoreboardOpen: open });
+  }
+
+  updateLocalLook(deltaYawRad: number, deltaPitchRad: number): void {
+    if (this.state.status !== 'success') return;
+    const self = this.getSelfPlayer();
+    if (!self || !self.alive || this.state.room?.matchStatus !== 'active') return;
+
+    const nextYaw = normalizeYaw(this.state.localYawRad + deltaYawRad);
+    const nextPitch = clampPitch(this.state.localPitchRad + deltaPitchRad);
+    if (nextYaw !== this.state.localYawRad || nextPitch !== this.state.localPitchRad) {
+      this.setState({
+        ...this.state,
+        localYawRad: nextYaw,
+        localPitchRad: nextPitch,
+      });
+    }
+  }
+
+  sendInput(moveForward: number, moveRight: number): void {
+    if (this.state.status !== 'success') return;
+    const self = this.getSelfPlayer();
+    if (!self || !self.alive || this.state.room?.matchStatus !== 'active') return;
+
+    try {
+      this.transport.send({
+        type: 'player_input',
+        moveForward,
+        moveRight,
+        yawRad: this.state.localYawRad,
+        pitchRad: this.state.localPitchRad,
+      });
+    } catch {
+      // Bağlantı koptuysa onDisconnect durumu yönetir
+    }
+  }
+
+  shoot(nowMs: number = Date.now()): void {
+    if (this.state.status !== 'success') return;
+    const self = this.getSelfPlayer();
+    if (!self || !self.alive || this.state.room?.matchStatus !== 'active' || self.reloading) {
+      return;
+    }
+
+    const weapon = getTeamWeapon(self.team);
+    if (nowMs - this.lastShotAtMs < weapon.fireIntervalMs) {
+      return;
+    }
+
+    this.lastShotAtMs = nowMs;
+    if (self.ammo > 0) {
+      const nextRecoil = applyRecoilShot(weapon.id, this.state.recoil);
+      this.setState({ ...this.state, recoil: nextRecoil });
+    }
+
+    try {
+      this.transport.send({ type: 'shoot' });
+    } catch {
+      // Bağlantı koptuysa onDisconnect durumu yönetir
+    }
+  }
+
+  reload(): void {
+    if (this.state.status !== 'success') return;
+    const self = this.getSelfPlayer();
+    if (!self || !self.alive || this.state.room?.matchStatus !== 'active' || self.reloading) {
+      return;
+    }
+    if (self.ammo >= self.maxAmmo) return;
+
+    try {
+      this.transport.send({ type: 'reload' });
+    } catch {
+      // Bağlantı koptuysa onDisconnect durumu yönetir
+    }
+  }
+
+  stepVisualRecoil(elapsedMs: number, nowMs: number = Date.now()): void {
+    if (this.state.status !== 'success') return;
+    if (this.state.recoil.pitchRad === 0 && this.state.recoil.yawRad === 0) return;
+
+    const self = this.getSelfPlayer();
+    if (!self) return;
+    const weapon = getTeamWeapon(self.team);
+    if (nowMs - this.lastShotAtMs < weapon.fireIntervalMs) return;
+
+    const nextRecoil = recoverRecoil(weapon.id, this.state.recoil, elapsedMs);
+    if (
+      nextRecoil.pitchRad !== this.state.recoil.pitchRad ||
+      nextRecoil.yawRad !== this.state.recoil.yawRad ||
+      nextRecoil.shotIndex !== this.state.recoil.shotIndex
+    ) {
+      this.setState({ ...this.state, recoil: nextRecoil });
+    }
+  }
+
   dispose(): void {
+    this.clearHitMarkerTimer();
     this.unsubMessage();
     this.unsubDisconnect();
     this.listeners.clear();
   }
 
+  private getSelfPlayer() {
+    if (!this.state.room || !this.state.playerId) return null;
+    return this.state.room.players.find((p) => p.id === this.state.playerId) ?? null;
+  }
+
+  private emptyBaseState(): AppState {
+    return {
+      status: 'empty',
+      playerId: null,
+      room: null,
+      errorMessage: null,
+      lastAction: null,
+      isLeaving: false,
+      pointerLocked: false,
+      scoreboardOpen: false,
+      hitMarkerActive: false,
+      hitMarkerEliminated: false,
+      localYawRad: 0,
+      localPitchRad: 0,
+      recoil: createRecoilState(),
+    };
+  }
+
+  private clearHitMarkerTimer(): void {
+    if (this.hitMarkerTimer !== null) {
+      clearTimeout(this.hitMarkerTimer);
+      this.hitMarkerTimer = null;
+    }
+  }
+
   private handleServerMessage(msg: ServerMessage): void {
     switch (msg.type) {
-      case 'room_joined':
+      case 'room_joined': {
+        const self = msg.room.players.find((p) => p.id === msg.playerId);
+        this.lastShotAtMs = -Infinity;
         this.setState({
           ...this.state,
           status: 'success',
@@ -199,59 +338,94 @@ export class AppStateStore {
           room: msg.room,
           errorMessage: null,
           isLeaving: false,
+          pointerLocked: false,
+          scoreboardOpen: false,
+          localYawRad: self?.yawRad ?? 0,
+          localPitchRad: self?.pitchRad ?? 0,
+          recoil: createRecoilState(),
         });
         break;
-      case 'room_state':
-        if (this.state.status === 'success') {
-          this.setState({
-            ...this.state,
-            room: msg.room,
-          });
-        }
-        break;
-      case 'room_left':
+      }
+      case 'room_state': {
+        if (this.state.status !== 'success') break;
+        const prevSelf = this.getSelfPlayer();
+        const nextSelf = msg.room.players.find((p) => p.id === this.state.playerId);
+        const justRespawned = prevSelf !== null && !prevSelf.alive && Boolean(nextSelf?.alive);
+        const matchJustReset =
+          this.state.room?.matchStatus === 'match_end' && msg.room.matchStatus === 'active';
+
         this.setState({
-          status: 'empty',
-          playerId: null,
-          room: null,
-          errorMessage: null,
-          lastAction: null,
-          isLeaving: false,
+          ...this.state,
+          room: msg.room,
+          localYawRad:
+            justRespawned || matchJustReset ? (nextSelf?.yawRad ?? 0) : this.state.localYawRad,
+          localPitchRad:
+            justRespawned || matchJustReset ? (nextSelf?.pitchRad ?? 0) : this.state.localPitchRad,
+          recoil:
+            justRespawned || matchJustReset || !nextSelf?.alive
+              ? createRecoilState()
+              : this.state.recoil,
         });
+        break;
+      }
+      case 'hit_confirm': {
+        if (this.state.status !== 'success') break;
+        this.clearHitMarkerTimer();
+        this.setState({
+          ...this.state,
+          hitMarkerActive: true,
+          hitMarkerEliminated: msg.eliminated,
+        });
+        this.hitMarkerTimer = setTimeout(() => {
+          this.hitMarkerTimer = null;
+          if (this.state.hitMarkerActive) {
+            this.setState({
+              ...this.state,
+              hitMarkerActive: false,
+              hitMarkerEliminated: false,
+            });
+          }
+        }, HIT_MARKER_DURATION_MS);
+        break;
+      }
+      case 'room_left':
+        this.clearHitMarkerTimer();
+        this.setState(this.emptyBaseState());
         break;
       case 'error':
         // Aktif odadayken sunucu hatası gelirse soketi kapatarak sunucu oturumuyla uyumsuzluk (ALREADY_IN_ROOM) önlenir.
         if (this.state.status === 'success') {
           this.transport.disconnect();
         }
+        this.clearHitMarkerTimer();
         this.setState({
-          ...this.state,
+          ...this.emptyBaseState(),
           status: 'error',
-          playerId: null,
-          room: null,
           errorMessage: msg.message,
-          isLeaving: false,
+          lastAction: this.state.lastAction,
         });
         break;
     }
   }
 
   private handleDisconnect(): void {
+    this.clearHitMarkerTimer();
     if (this.state.status === 'success') {
       this.setState({
         ...this.state,
         status: 'disconnected',
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
         isLeaving: false,
+        pointerLocked: false,
+        hitMarkerActive: false,
+        hitMarkerEliminated: false,
       });
     } else if (this.state.status === 'loading') {
       this.setState({
-        ...this.state,
+        ...this.emptyBaseState(),
         status: 'error',
-        playerId: null,
-        room: null,
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
-        isLeaving: false,
+        lastAction: this.state.lastAction,
       });
     }
   }

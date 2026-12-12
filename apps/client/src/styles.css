@@ -1,14 +1,19 @@
 :root {
-  --bg: #0f172a;
-  --panel: rgba(15, 23, 42, 0.92);
-  --border: #334155;
+  --bg: #070b12;
+  --panel: rgba(9, 14, 23, 0.88);
+  --panel-strong: rgba(7, 11, 18, 0.95);
+  --border: #263246;
+  --border-bright: #475569;
   --text: #f8fafc;
-  --muted: #cbd5e1;
+  --muted: #94a3b8;
   --red: #ef4444;
+  --red-soft: #fca5a5;
   --blue: #3b82f6;
-  --accent: #f59e0b;
-  --danger-bg: #7f1d1d;
+  --blue-soft: #93c5fd;
+  --amber: #f59e0b;
+  --danger-bg: rgba(127, 29, 29, 0.94);
   --danger-border: #f87171;
+  --mono: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
 }
 
 * {
@@ -21,10 +26,11 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   background: var(--bg);
   color: var(--text);
   overflow: hidden;
+  user-select: none;
 }
 
 #arena-canvas-root {
@@ -41,6 +47,7 @@ body {
   pointer-events: none;
 }
 
+/* ==================== TAKTİKSEL FPS LOBİ ==================== */
 .lobby-screen {
   pointer-events: auto;
   display: flex;
@@ -48,191 +55,470 @@ body {
   justify-content: center;
   min-height: 100vh;
   padding: 1.5rem;
-  background: rgba(15, 23, 42, 0.78);
+  background: radial-gradient(circle at 50% 35%, rgba(15, 23, 42, 0.55), rgba(4, 7, 13, 0.92));
 }
 
 .lobby-card {
   width: 100%;
-  max-width: 440px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  max-width: 480px;
+  background: var(--panel-strong);
+  border: 1px solid var(--border-bright);
+  border-top: 3px solid var(--amber);
   padding: 1.75rem;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 1.1rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+
+.lobby-brand {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.75rem;
 }
 
 .lobby-card h1 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.55rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 800;
+}
+
+.lobby-tag {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--amber);
+  letter-spacing: 0.08em;
+}
+
+.faction-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.faction-pill {
+  padding: 0.5rem 0.7rem;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-family: var(--mono);
+  display: flex;
+  justify-content: space-between;
+}
+
+.faction-pill.red {
+  border-left: 3px solid var(--red);
+  color: var(--red-soft);
+}
+
+.faction-pill.blue {
+  border-left: 3px solid var(--blue);
+  color: var(--blue-soft);
 }
 
 .lobby-subtitle {
   margin: 0;
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 0.88rem;
 }
 
 .field-group {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 
 .field-group label {
-  font-weight: 600;
-  font-size: 0.9rem;
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .field-group input {
-  padding: 0.65rem 0.75rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: #1e293b;
+  padding: 0.68rem 0.8rem;
+  border: 1px solid var(--border-bright);
+  background: #0d1526;
   color: var(--text);
   font-size: 1rem;
+  font-family: var(--mono);
 }
 
 .field-group input:focus-visible,
 button:focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 3px solid var(--amber);
   outline-offset: 2px;
 }
 
 .actions-row {
   display: flex;
-  gap: 0.75rem;
+  gap: 0.65rem;
   flex-wrap: wrap;
 }
 
 button {
   cursor: pointer;
-  border: none;
-  border-radius: 8px;
-  padding: 0.7rem 1rem;
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: #0f172a;
-  background: var(--accent);
-  transition: opacity 0.15s ease;
+  border: 1px solid transparent;
+  padding: 0.7rem 1.15rem;
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #070b12;
+  background: var(--amber);
+  transition: opacity 0.12s ease, transform 0.08s ease;
 }
 
 button.secondary {
   background: #38bdf8;
-  color: #0f172a;
+  color: #070b12;
 }
 
 button.danger {
-  background: #f87171;
-  color: #0f172a;
+  background: transparent;
+  border-color: var(--danger-border);
+  color: #fecaca;
 }
 
 button:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .status-banner,
 .error-banner {
   margin: 0;
-  padding: 0.75rem 0.9rem;
-  border-radius: 8px;
-  font-size: 0.92rem;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.88rem;
+  border-left: 3px solid transparent;
 }
 
 .status-banner {
-  background: #1e3a8a;
-  border: 1px solid #60a5fa;
+  background: rgba(30, 58, 138, 0.85);
+  border-left-color: #60a5fa;
   color: #eff6ff;
 }
 
 .error-banner {
   background: var(--danger-bg);
-  border: 1px solid var(--danger-border);
+  border-left-color: var(--danger-border);
   color: #fef2f2;
 }
 
+/* ==================== TAKTİKSEL FPS HUD ==================== */
 .hud-screen {
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  position: relative;
+  width: 100%;
   height: 100%;
-  padding: 1rem;
 }
 
-.hud-topbar {
-  pointer-events: auto;
+.hud-scorebar {
+  position: absolute;
+  top: 0.85rem;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-bright);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.hud-stats {
+.score-cell {
+  padding: 0.45rem 0.95rem;
   display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
   align-items: center;
+  gap: 0.55rem;
+  font-weight: 800;
 }
 
-.hud-badge {
-  font-size: 0.92rem;
+.score-cell.red {
+  border-bottom: 3px solid var(--red);
+  color: var(--red-soft);
+}
+
+.score-cell.blue {
+  border-bottom: 3px solid var(--blue);
+  color: var(--blue-soft);
+}
+
+.score-value {
+  font-size: 1.35rem;
   color: var(--text);
 }
 
-.hud-badge strong {
-  margin-left: 0.3rem;
+.score-meta {
+  padding: 0.35rem 0.85rem;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  text-align: center;
+  font-size: 0.76rem;
+  color: var(--muted);
 }
 
-.team-red {
-  color: #fca5a5;
+.score-meta strong {
+  display: block;
+  font-size: 0.95rem;
+  color: var(--amber);
+  letter-spacing: 0.1em;
 }
 
-.team-blue {
-  color: #93c5fd;
+/* Sağ üst Kill-Feed */
+.kill-feed {
+  position: absolute;
+  top: 0.85rem;
+  right: 1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: flex-end;
 }
 
-.hud-teams {
-  pointer-events: auto;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(180px, 260px));
-  gap: 1rem;
-  align-self: flex-start;
-  margin-top: auto;
-}
-
-.team-panel {
+.kill-feed li {
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 0.75rem 1rem;
+  border-right: 3px solid var(--amber);
+  padding: 0.32rem 0.65rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--text);
+}
+
+/* Merkez Dinamik Nişangâh ve Hit-Marker */
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 0;
+  height: 0;
+}
+
+.crosshair-bar {
+  position: absolute;
+  background: #4ade80;
+  box-shadow: 0 0 2px #000;
+}
+
+.crosshair-bar.top,
+.crosshair-bar.bottom {
+  width: 2px;
+  height: 9px;
+  left: -1px;
+}
+
+.crosshair-bar.left,
+.crosshair-bar.right {
+  height: 2px;
+  width: 9px;
+  top: -1px;
+}
+
+.hit-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: var(--mono);
+  font-size: 1.5rem;
+  font-weight: 900;
+  color: #f8fafc;
+  text-shadow: 0 0 4px #000;
+}
+
+.hit-marker.eliminated {
+  color: var(--red);
+}
+
+/* Alt Sol Can + Takım / Alt Sağ Silah + Şarjör */
+.hud-vitals {
+  position: absolute;
+  bottom: 1.15rem;
+  left: 1.25rem;
+  background: var(--panel);
+  border: 1px solid var(--border-bright);
+  border-left: 3px solid var(--amber);
+  padding: 0.6rem 1rem;
+  min-width: 190px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.vitals-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.health-number {
+  font-size: 1.85rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.health-bar-track {
+  margin-top: 0.4rem;
+  height: 5px;
+  background: #1e293b;
+  width: 100%;
+}
+
+.health-bar-fill {
+  height: 100%;
+  background: #22c55e;
+}
+
+.hud-weapon-panel {
+  position: absolute;
+  bottom: 1.15rem;
+  right: 1.25rem;
+  background: var(--panel);
+  border: 1px solid var(--border-bright);
+  border-right: 3px solid var(--amber);
+  padding: 0.6rem 1rem;
+  min-width: 180px;
+  text-align: right;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.weapon-name {
+  font-size: 0.85rem;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  display: block;
+}
+
+.ammo-readout {
+  font-size: 1.8rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.reload-badge {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+  color: var(--amber);
+  font-weight: 700;
+}
+
+/* Tab Skor Tablosu */
+.scoreboard-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(720px, 92vw);
+  background: var(--panel-strong);
+  border: 1px solid var(--border-bright);
+  border-top: 3px solid var(--amber);
+  padding: 1rem 1.2rem;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  z-index: 4;
 }
 
 .team-panel h2 {
   margin: 0 0 0.5rem 0;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: var(--mono);
+}
+
+.team-red {
+  color: var(--red-soft);
+}
+
+.team-blue {
+  color: var(--blue-soft);
 }
 
 .team-panel ul {
   margin: 0;
-  padding-left: 1.1rem;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.3rem;
+}
+
+.team-panel li {
+  padding: 0.35rem 0.55rem;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
+/* Duraklama / Ölüm / Maç Sonu / Kopma Katmanları */
+.center-overlay {
+  pointer-events: auto;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 7, 13, 0.62);
+  z-index: 5;
+}
+
+.overlay-panel {
+  background: var(--panel-strong);
+  border: 1px solid var(--border-bright);
+  border-top: 3px solid var(--amber);
+  padding: 1.5rem 1.75rem;
+  max-width: 460px;
+  width: 92vw;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  text-align: center;
+}
+
+.overlay-panel h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.overlay-panel p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.controls-strip {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--text);
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+  padding: 0.55rem;
 }
 
 .disconnect-banner {
   pointer-events: auto;
-  margin-top: 0.75rem;
-  padding: 0.9rem 1rem;
-  border-radius: 10px;
+  position: absolute;
+  top: 4.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, 92vw);
+  padding: 0.9rem 1.1rem;
   background: var(--danger-bg);
   border: 1px solid var(--danger-border);
   display: flex;
@@ -240,6 +526,11 @@ button:disabled {
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
+  z-index: 8;
+}
+
+.is-hidden {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

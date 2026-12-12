@@ -538,7 +538,7 @@ export class RoomManager {
       return null;
     }
     const room = this.rooms.get(roomCode);
-    return room ? this.toSnapshot(room, this.clock()) : null;
+    return room ? this.toSnapshot(room, room.lastTickAtMs) : null;
   }
 
   getActiveRoomCount(): number {

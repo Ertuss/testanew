@@ -1,9 +1,56 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ERROR_MESSAGES_TR, type ClientMessage, type RoomSnapshot, type ServerMessage } from '@fps/shared';
+import {
+  DEFAULT_TEAM_YAW,
+  ERROR_MESSAGES_TR,
+  type ClientMessage,
+  type PlayerSnapshot,
+  type RoomSnapshot,
+  type ServerMessage,
+} from '@fps/shared';
 import { AppStateStore } from '../state.js';
 import type { Transport } from '../transport.js';
 import { AppView } from './app-view.js';
+
+function makePlayer(
+  overrides: Partial<PlayerSnapshot> & Pick<PlayerSnapshot, 'id' | 'nickname' | 'team'>,
+): PlayerSnapshot {
+  return {
+    weapon: overrides.team === 'red' ? 'AK-47' : 'M4',
+    health: 100,
+    position: { x: overrides.team === 'red' ? -14 : 14, y: 0, z: -6 },
+    yawRad: DEFAULT_TEAM_YAW[overrides.team],
+    pitchRad: 0,
+    ammo: 30,
+    maxAmmo: 30,
+    reloading: false,
+    alive: true,
+    respawnAtMs: null,
+    kills: 0,
+    deaths: 0,
+    ...overrides,
+  };
+}
+
+function makeRoom(
+  roomCode: string,
+  players: readonly PlayerSnapshot[],
+  overrides: Partial<RoomSnapshot> = {},
+): RoomSnapshot {
+  return {
+    roomCode,
+    maxPlayers: 10,
+    players,
+    scores: { red: 0, blue: 0 },
+    scoreLimit: 30,
+    matchStatus: 'active',
+    winnerTeam: null,
+    matchResetAtMs: null,
+    serverTimeMs: 10_000,
+    killFeed: [],
+    ...overrides,
+  };
+}
 
 class MockTransport implements Transport {
   readonly sent: ClientMessage[] = [];
@@ -59,7 +106,7 @@ class MockTransport implements Transport {
   }
 }
 
-describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
+describe('AppView lobby & HUD states (Spec 0001 AC-1..AC-6, AC-8, AC-9)', () => {
   let root: HTMLElement;
   let transport: MockTransport;
   let store: AppStateStore;
@@ -126,20 +173,9 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     await Promise.resolve();
     expect(transport.sent).toEqual([{ type: 'create_room', nickname: 'Kaptan' }]);
 
-    const initialRoom: RoomSnapshot = {
-      roomCode: 'AB23CD',
-      maxPlayers: 10,
-      players: [
-        {
-          id: 'p-1',
-          nickname: 'Kaptan',
-          team: 'red',
-          weapon: 'AK-47',
-          health: 100,
-          position: { x: -14, y: 0, z: -6 },
-        },
-      ],
-    };
+    const initialRoom = makeRoom('AB23CD', [
+      makePlayer({ id: 'p-1', nickname: 'Kaptan', team: 'red' }),
+    ]);
     transport.emitMessage({ type: 'room_joined', playerId: 'p-1', room: initialRoom });
 
     expect(root.querySelector('#hud-room-code')?.textContent).toBe('AB23CD');
@@ -152,20 +188,10 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     // Second player joins blue team
     transport.emitMessage({
       type: 'room_state',
-      room: {
-        ...initialRoom,
-        players: [
-          ...initialRoom.players,
-          {
-            id: 'p-2',
-            nickname: 'MaviKartal',
-            team: 'blue',
-            weapon: 'M4',
-            health: 100,
-            position: { x: 14, y: 0, z: -6 },
-          },
-        ],
-      },
+      room: makeRoom('AB23CD', [
+        ...initialRoom.players,
+        makePlayer({ id: 'p-2', nickname: 'MaviKartal', team: 'blue' }),
+      ]),
     });
 
     expect(root.querySelectorAll('#team-list-red li')).toHaveLength(1);
@@ -196,38 +222,23 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     await store.createRoom('Deneme');
     expect(root.querySelector('[role="alert"]')?.textContent).toBe(ERROR_MESSAGES_TR.CONNECTION_ERROR);
 
-    // Connect succeeds, enter room, then disconnect mid-game
     transport.connectShouldFail = false;
     await store.createRoom('Deneme');
     transport.emitMessage({
       type: 'room_joined',
       playerId: 'p-1',
-      room: {
-        roomCode: 'XY45ZW',
-        maxPlayers: 10,
-        players: [
-          {
-            id: 'p-1',
-            nickname: 'Deneme',
-            team: 'red',
-            weapon: 'AK-47',
-            health: 100,
-            position: { x: -14, y: 0, z: -6 },
-          },
-        ],
-      },
+      room: makeRoom('XY45ZW', [makePlayer({ id: 'p-1', nickname: 'Deneme', team: 'red' })]),
     });
 
     transport.emitDisconnect();
     expect(root.querySelector('.disconnect-banner[role="alert"]')).not.toBeNull();
     expect(root.querySelector('#retry-btn')).not.toBeNull();
 
-    // Return to lobby
     root.querySelector<HTMLButtonElement>('#back-to-lobby-btn')!.click();
     expect(root.querySelector('.lobby-screen')).not.toBeNull();
   });
 
-  it('renders HTML/script payloads in nicknames strictly as plain text via textContent (AC-8 defense-in-depth)', async () => {
+  it('renders HTML/script payloads in nicknames and kill-feed strictly as plain text (AC-8, Spec 0002 AC-9)', async () => {
     await store.createRoom('Normal');
     const maliciousImg = '<img src=x onerror="window.__xss=1">';
     const maliciousScript = '<script>window.__xss=2</script>';
@@ -235,34 +246,34 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     transport.emitMessage({
       type: 'room_joined',
       playerId: 'p-1',
-      room: {
-        roomCode: 'SAFE22',
-        maxPlayers: 10,
-        players: [
-          {
-            id: 'p-1',
-            nickname: maliciousImg,
-            team: 'red',
-            weapon: 'AK-47',
-            health: 100,
-            position: { x: -14, y: 0, z: -6 },
-          },
-          {
-            id: 'p-2',
-            nickname: maliciousScript,
-            team: 'blue',
-            weapon: 'M4',
-            health: 100,
-            position: { x: 14, y: 0, z: -6 },
-          },
+      room: makeRoom(
+        'SAFE22',
+        [
+          makePlayer({ id: 'p-1', nickname: maliciousImg, team: 'red' }),
+          makePlayer({ id: 'p-2', nickname: maliciousScript, team: 'blue' }),
         ],
-      },
+        {
+          killFeed: [
+            {
+              id: 1,
+              killerNickname: maliciousImg,
+              killerTeam: 'red',
+              victimNickname: maliciousScript,
+              victimTeam: 'blue',
+              weapon: 'AK-47',
+              atMs: 10_000,
+            },
+          ],
+        },
+      ),
     });
 
     expect(root.querySelector('img')).toBeNull();
     expect(root.querySelector('script')).toBeNull();
     expect(root.querySelector('#team-list-red li')?.textContent).toContain(maliciousImg);
     expect(root.querySelector('#team-list-blue li')?.textContent).toContain(maliciousScript);
+    expect(root.querySelector('#kill-feed li')?.textContent).toContain(maliciousImg);
+    expect(root.querySelector('#kill-feed li')?.textContent).toContain(maliciousScript);
   });
 
   it('sends leave_room and returns to lobby when clicking Odadan Ayrıl (AC-9)', async () => {
@@ -270,24 +281,10 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     transport.emitMessage({
       type: 'room_joined',
       playerId: 'p-1',
-      room: {
-        roomCode: 'EXIT99',
-        maxPlayers: 10,
-        players: [
-          {
-            id: 'p-1',
-            nickname: 'Ayrilan',
-            team: 'red',
-            weapon: 'AK-47',
-            health: 100,
-            position: { x: -14, y: 0, z: -6 },
-          },
-        ],
-      },
+      room: makeRoom('EXIT99', [makePlayer({ id: 'p-1', nickname: 'Ayrilan', team: 'red' })]),
     });
 
     root.querySelector<HTMLButtonElement>('#leave-room-btn')!.click();
-    // Second rapid click while leaving is ignored and button is disabled (M-3)
     expect(root.querySelector<HTMLButtonElement>('#leave-room-btn')?.disabled).toBe(true);
     store.leaveRoom();
     expect(transport.sent.filter((m) => m.type === 'leave_room')).toHaveLength(1);
@@ -301,20 +298,7 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     transport.emitMessage({
       type: 'room_joined',
       playerId: 'p-1',
-      room: {
-        roomCode: 'SYNC44',
-        maxPlayers: 10,
-        players: [
-          {
-            id: 'p-1',
-            nickname: 'Oyuncu1',
-            team: 'red',
-            weapon: 'AK-47',
-            health: 100,
-            position: { x: -14, y: 0, z: -6 },
-          },
-        ],
-      },
+      room: makeRoom('SYNC44', [makePlayer({ id: 'p-1', nickname: 'Oyuncu1', team: 'red' })]),
     });
 
     const disconnectsBefore = transport.disconnectedCount;
@@ -327,5 +311,162 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     expect(transport.disconnectedCount).toBe(disconnectsBefore + 1);
     expect(root.querySelector('.lobby-screen')).not.toBeNull();
     expect(root.querySelector('[role="alert"]')?.textContent).toBe(ERROR_MESSAGES_TR.RATE_LIMITED);
+  });
+});
+
+describe('AppView tactical FPS HUD & combat states (Spec 0002 AC-7, AC-8)', () => {
+  let root: HTMLElement;
+  let transport: MockTransport;
+  let store: AppStateStore;
+  let view: AppView;
+
+  beforeEach(() => {
+    document.body.replaceChildren();
+    root = document.createElement('main');
+    document.body.appendChild(root);
+    transport = new MockTransport();
+    store = new AppStateStore(transport);
+    view = new AppView(root, store);
+  });
+
+  afterEach(() => {
+    view.dispose();
+    store.dispose();
+  });
+
+  it('renders paused -> playing HUD with crosshair, ammo, reload, hit-marker, kill-feed, and Tab scoreboard (AC-7)', async () => {
+    await store.createRoom('Kaptan');
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom(
+        'FPS777',
+        [
+          makePlayer({ id: 'p-1', nickname: 'Kaptan', team: 'red', ammo: 24, kills: 3, deaths: 1 }),
+          makePlayer({ id: 'p-2', nickname: 'Rakip', team: 'blue', kills: 1, deaths: 3 }),
+        ],
+        {
+          scores: { red: 3, blue: 1 },
+          killFeed: [
+            {
+              id: 1,
+              killerNickname: 'Kaptan',
+              killerTeam: 'red',
+              victimNickname: 'Rakip',
+              victimTeam: 'blue',
+              weapon: 'AK-47',
+              atMs: 10_000,
+            },
+          ],
+        },
+      ),
+    });
+
+    // Initially paused (pointer lock not active)
+    expect(root.querySelector('#paused-overlay')).not.toBeNull();
+    expect(root.querySelector('#hud-score-red')?.textContent).toBe('3');
+    expect(root.querySelector('#hud-score-blue')?.textContent).toBe('1');
+    expect(root.querySelector('#hud-ammo')?.textContent).toBe('24 / 30');
+    expect(root.querySelector('#crosshair')).not.toBeNull();
+    expect(root.querySelector('#kill-feed li')?.textContent).toBe('Kaptan [AK-47] Rakip');
+
+    // Enter playing state
+    store.setPointerLocked(true);
+    expect(root.querySelector('#paused-overlay')).toBeNull();
+
+    // Hit confirm shows hit-marker
+    transport.emitMessage({ type: 'hit_confirm', targetId: 'p-2', damage: 36, eliminated: true });
+    expect(root.querySelector('#hit-marker.eliminated')).not.toBeNull();
+
+    // Tab opens scoreboard overlay
+    expect(root.querySelector('#scoreboard-overlay')?.classList.contains('is-hidden')).toBe(true);
+    store.setScoreboardOpen(true);
+    expect(root.querySelector('#scoreboard-overlay')?.classList.contains('is-hidden')).toBe(false);
+    expect(root.querySelector('#scoreboard-overlay')?.getAttribute('aria-hidden')).toBe('false');
+  });
+
+  it('shows eliminated countdown overlay and match_end winner/scores overlay, then clears on reset (AC-8)', async () => {
+    await store.createRoom('Kaptan');
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom('TDM300', [
+        makePlayer({ id: 'p-1', nickname: 'Kaptan', team: 'red' }),
+        makePlayer({ id: 'p-2', nickname: 'Mavi', team: 'blue' }),
+      ]),
+    });
+    store.setPointerLocked(true);
+
+    // Player eliminated -> countdown overlay shown
+    transport.emitMessage({
+      type: 'room_state',
+      room: makeRoom(
+        'TDM300',
+        [
+          makePlayer({
+            id: 'p-1',
+            nickname: 'Kaptan',
+            team: 'red',
+            alive: false,
+            health: 0,
+            respawnAtMs: 13_000,
+            deaths: 1,
+          }),
+          makePlayer({ id: 'p-2', nickname: 'Mavi', team: 'blue', kills: 1 }),
+        ],
+        {
+          scores: { red: 0, blue: 1 },
+          serverTimeMs: 10_000,
+          killFeed: [
+            {
+              id: 1,
+              killerNickname: 'Mavi',
+              killerTeam: 'blue',
+              victimNickname: 'Kaptan',
+              victimTeam: 'red',
+              weapon: 'M4',
+              atMs: 10_000,
+            },
+          ],
+        },
+      ),
+    });
+
+    expect(root.querySelector('#eliminated-overlay')).not.toBeNull();
+    expect(root.querySelector('#respawn-countdown')?.textContent).toContain('3 sn');
+
+    // Match ends at 30 -> match_end overlay shown
+    transport.emitMessage({
+      type: 'room_state',
+      room: makeRoom(
+        'TDM300',
+        [
+          makePlayer({ id: 'p-1', nickname: 'Kaptan', team: 'red', kills: 12, deaths: 30 }),
+          makePlayer({ id: 'p-2', nickname: 'Mavi', team: 'blue', kills: 30, deaths: 12 }),
+        ],
+        {
+          scores: { red: 12, blue: 30 },
+          matchStatus: 'match_end',
+          winnerTeam: 'blue',
+          matchResetAtMs: 15_000,
+          serverTimeMs: 10_000,
+        },
+      ),
+    });
+
+    expect(root.querySelector('#match-end-overlay')).not.toBeNull();
+    expect(root.querySelector('#match-end-overlay h2')?.textContent).toBe('MAVİ TAKIM KAZANDI!');
+    expect(root.querySelector('#match-reset-countdown')?.textContent).toContain('5 sn');
+
+    // Match resets -> overlays clear
+    transport.emitMessage({
+      type: 'room_state',
+      room: makeRoom('TDM300', [
+        makePlayer({ id: 'p-1', nickname: 'Kaptan', team: 'red' }),
+        makePlayer({ id: 'p-2', nickname: 'Mavi', team: 'blue' }),
+      ]),
+    });
+    expect(root.querySelector('#match-end-overlay')).toBeNull();
+    expect(root.querySelector('#eliminated-overlay')).toBeNull();
   });
 });
