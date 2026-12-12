@@ -28,5 +28,5 @@
 - Her zaman zorunlu: tek dar commit ve `./scripts/check` yeşil. İkinci bir dosya veya yeni test gerekiyorsa yeniden triyaj yapılır.
 
 ## Pull requests
-- Tek kişilik çalışma akışında PR zorunlu değildir; PR açıldığında PR şablonu kontrol listesi doldurulur, CI'da `./scripts/check` yeşil olur ve squash-merge tercih edilir.
+- Tek kişilik çalışma akışında PR ve bulut CI zorunlu değildir; tam yeşil kanıtı yerel `./scripts/check` çalıştırmasından gelir (`docs/testing.md` kural 6). PR açıldığında PR şablonu kontrol listesi doldurulur, `./scripts/check` yeşil olur ve squash-merge tercih edilir.
 - Ekibe ikinci bir kişi katıldığında `main` doğrudan push kapatılarak dal + PR + (1) trivial politikasına dönülür.

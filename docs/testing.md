@@ -13,6 +13,7 @@
 - **İki hız bölünmesi (kural 4 — seçiciyle bölme):**
   - `unit [fast]`: `--exclude '**/*.integration.test.ts'` (tüm birim + bileşen + mimari sınır testleri; yeni eklenen standart testler otomatik olarak burada çalışır).
   - `integration` (yalnızca tam `check`): `'**/*.integration.test.ts'` (tümleşik küme: `unit ∪ integration = tüm testler`).
+- **Tam yeşil kaynağı:** Bulut CI kullanılmaz; tam yeşil (`CHECK GREEN (full, …)`) kanıtı yerel `./scripts/check` çalıştırmasından gelir (kural 6).
 - **Determinizm uygulaması:**
   - Simülasyon ve geri tepme testleri enjekte edilebilir saat (`Clock`), sabit tick adımı (`dt`), sabit RNG tohumu (`seed`) ve `TZ=UTC` ile çalışır.
   - İstemci tarafı test modunda (`?testMode=1` / `VITE_TEST_MODE=1`) CSS animasyon/geçişleri kapatılır (`prefers-reduced-motion: reduce`), sabit yerel ayar (`tr-TR`) ve sabit başlangıç sahne durumu kullanılır.
