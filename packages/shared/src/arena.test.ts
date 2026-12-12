@@ -244,6 +244,9 @@ describe('stepPlayerMotion — low crates and covers (spec 0004 AC-4)', () => {
     state = runFor(state, IDLE, 0.3).state;
     expect(state.grounded).toBe(true);
     expect(state.position.y).toBeCloseTo(0.9, 9);
+    // Oyuncu kasanın x/z tabanının içinde durmalı (kenara sürtünerek dışarıda değil)
+    expect(Math.abs(state.position.x - box.center.x)).toBeLessThanOrEqual(box.size.x / 2);
+    expect(Math.abs(state.position.z - box.center.z)).toBeLessThanOrEqual(box.size.z / 2);
     expect(supportHeightAt(state.position.x, state.position.z, state.position.y)).toBeCloseTo(0.9, 9);
   });
 
@@ -316,6 +319,33 @@ describe('stepPlayerMotion — low crates and covers (spec 0004 AC-4)', () => {
         expect(Math.hypot(gapX, gapZ)).toBeGreaterThanOrEqual(3 - 1e-9);
       }
     }
+  });
+});
+
+describe('stepPlayerMotion — landing sound threshold (spec 0004 AC-6)', () => {
+  function dropFrom(height: number): number | null {
+    let state = createPlayerMotionState({ x: -14, y: height, z: -8 });
+    expect(state.grounded).toBe(false);
+    for (let i = 0; i < 240; i += 1) {
+      const res = stepPlayerMotion(state, IDLE, H);
+      state = res.state;
+      if (res.landedDropM !== null) return res.landedDropM;
+    }
+    return null;
+  }
+
+  it('is silent below 0,3 m and audible from 0,3 m (isAudibleLanding and real falls)', () => {
+    expect(isAudibleLanding(0.29)).toBe(false);
+    expect(isAudibleLanding(0.3)).toBe(true);
+    expect(isAudibleLanding(null)).toBe(false);
+
+    const low = dropFrom(0.25);
+    expect(low).toBeCloseTo(0.25, 6);
+    expect(isAudibleLanding(low)).toBe(false);
+
+    const high = dropFrom(0.35);
+    expect(high).toBeCloseTo(0.35, 6);
+    expect(isAudibleLanding(high)).toBe(true);
   });
 });
 

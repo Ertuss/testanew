@@ -607,14 +607,18 @@ describe('RoomManager jump and quiet walk (spec 0004)', () => {
     // Havadayken (150 ms) basılan ikinci istek inişe kadar (~625 ms) tampon süresini aşar -> uygulanmaz
     tickFor(150, 1000 / 120);
     manager.requestJump('r1');
-    tickFor(1200, 1000 / 120);
-    expect(player('r1').position.y).toBe(0);
-    let rose = false;
-    for (let i = 0; i < 30; i += 1) {
-      tickFor(1000 / 30);
-      if (player('r1').position.y > 0) rose = true;
+    // İlk inişten sonra oyuncu bir daha yükselmemeli (eski istek tampondan düşmüş olmalı)
+    let landedAt: number | null = null;
+    let roseAfterLanding = false;
+    for (let i = 0; i < 300; i += 1) {
+      tickFor(1000 / 120, 1000 / 120);
+      const y = player('r1').position.y;
+      if (landedAt === null && y === 0) landedAt = i;
+      else if (landedAt !== null && y > 0) roseAfterLanding = true;
     }
-    expect(rose).toBe(false);
+    expect(landedAt).not.toBeNull();
+    expect(roseAfterLanding).toBe(false);
+    expect(player('r1').position.y).toBe(0);
 
     // İnişten hemen önce (< JUMP_BUFFER_MS) gelen istek iniş anında uygulanır
     manager.requestJump('r1');
