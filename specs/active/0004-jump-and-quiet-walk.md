@@ -67,7 +67,7 @@ Oyuncular şu an zıplayamıyor ve her zaman aynı hızda, sesli adımlarla yür
 | Metric | Value |
 |---|---|
 | Spec revisions | 1 |
-| Fix rounds | 1 |
-| Review findings: real / noise / deferred | 4 / 5 / 1 (B-9) |
+| Fix rounds | 2 (fix-1 testler, fix-2 yalnızca belge) |
+| Review findings: real / noise / deferred | 4 / 4 / 1 (B-9) |
 | Regressions introduced | 0 |
 | Bugs escaped to production | 0 |
