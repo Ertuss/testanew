@@ -10,7 +10,7 @@ import {
   selectRenderFrame,
 } from './motion.js';
 import { ArenaViewport } from './scene.js';
-import { AppStateStore } from './state.js';
+import { AppStateStore, shouldSendInput, type SentInput } from './state.js';
 import { WebSocketTransport } from './transport.js';
 import { AppView } from './ui/app-view.js';
 
@@ -94,6 +94,7 @@ const viewport = new ArenaViewport({
         moveForward: move.moveForward,
         moveRight: move.moveRight,
         yawRad: state.localYawRad,
+        quietWalk: controls?.isQuietWalk() ?? false,
       },
       dtSec,
       canMove,
@@ -101,6 +102,9 @@ const viewport = new ArenaViewport({
 
     if (step.footstepTriggered && canMove) {
       soundEngine.play('footstep', 0.55);
+    }
+    if (step.landed && canMove) {
+      soundEngine.play('land', 0.8);
     }
 
     remoteInterpolator.step(dtSec);
@@ -134,28 +138,23 @@ const view = new AppView(appRoot, store, {
   onRequestPlay: requestPointerLock,
 });
 
-let lastSentForward = 0;
-let lastSentRight = 0;
-let lastSentYaw = 0;
-let lastSentPitch = 0;
+let lastSentInput: SentInput = { moveForward: 0, moveRight: 0, yawRad: 0, pitchRad: 0, quietWalk: false };
 
 const flushInputIfChanged = (forceWhenMoving: boolean) => {
   const state = store.getState();
   if (state.status !== 'success' || !state.pointerLocked || !controls) return;
 
   const { moveForward, moveRight } = controls.getMovementInput();
-  if (
-    (forceWhenMoving && (moveForward !== 0 || moveRight !== 0)) ||
-    moveForward !== lastSentForward ||
-    moveRight !== lastSentRight ||
-    state.localYawRad !== lastSentYaw ||
-    state.localPitchRad !== lastSentPitch
-  ) {
-    lastSentForward = moveForward;
-    lastSentRight = moveRight;
-    lastSentYaw = state.localYawRad;
-    lastSentPitch = state.localPitchRad;
-    store.sendInput(moveForward, moveRight);
+  const next: SentInput = {
+    moveForward,
+    moveRight,
+    yawRad: state.localYawRad,
+    pitchRad: state.localPitchRad,
+    quietWalk: controls.isQuietWalk(),
+  };
+  if (shouldSendInput(lastSentInput, next, forceWhenMoving)) {
+    lastSentInput = next;
+    store.sendInput(moveForward, moveRight, next.quietWalk);
   }
 };
 
@@ -163,6 +162,12 @@ controls = bindGameControls({
   store,
   onUserGesture: unlockAudio,
   onBeforeShoot: () => flushInputIfChanged(false),
+  // Spec 0004: zıplama yalnızca yerel öngörücü yerdeyken; önce girdi, sonra `jump`, aynı anda yerel yay
+  onJump: () => {
+    if (store.jump(localPredictor.isGrounded(), () => flushInputIfChanged(false))) {
+      localPredictor.tryJump();
+    }
+  },
 });
 
 // 30 Hz sabit girdi gönderimi (yalnızca hareket/nişan aktifken veya değiştiğinde)
@@ -234,7 +239,7 @@ const unsubscribeScene = store.subscribe((state) => {
     const forceSnap = justJoinedRoom || justRespawned || matchJustReset;
 
     if (self) {
-      localPredictor.syncFromServer(self.position, forceSnap);
+      localPredictor.syncFromServer(self.position, forceSnap, self.grounded ?? true);
     }
     remoteInterpolator.ingestSnapshot(room.players, state.playerId);
 

@@ -6,7 +6,7 @@ import {
   type RoomSnapshot,
   type ServerMessage,
 } from '@fps/shared';
-import { AppStateStore, type SoundEvent } from './state.js';
+import { AppStateStore, shouldSendInput, type SoundEvent } from './state.js';
 import type { Transport } from './transport.js';
 
 function makePlayer(
@@ -230,6 +230,93 @@ describe('AppStateStore audio triggers, RTT ping, and session audio persistence 
     expect(store.getState().audioVolume).toBe(0.35);
     expect(store.getState().audioMuted).toBe(true);
 
+    store.dispose();
+  });
+});
+
+describe('AppStateStore jump, quiet walk and remote movement sounds (spec 0004)', () => {
+  async function joined() {
+    const transport = new StubTransport();
+    const store = new AppStateStore(transport, () => 1000);
+    const red = makePlayer({ id: 'p-1', team: 'red' });
+    const blue = makePlayer({ id: 'p-2', team: 'blue' });
+    await store.createRoom('Kirmizi');
+    transport.emit({ type: 'room_joined', playerId: 'p-1', room: makeRoom([red, blue]) });
+    transport.sent.length = 0;
+    return { transport, store, red, blue };
+  }
+
+  it('sends jump only while playing, alive, active and locally grounded — input first, then jump (AC-1)', async () => {
+    const { transport, store, red, blue } = await joined();
+    const order: string[] = [];
+    const flush = () => order.push('input');
+
+    // paused
+    expect(store.jump(true, flush)).toBe(false);
+    store.setPointerLocked(true);
+    // havada (yerel öngörücü yerde değil): mesaj yok
+    expect(store.jump(false, flush)).toBe(false);
+    expect(transport.sent).toHaveLength(0);
+
+    expect(store.jump(true, () => {
+      flush();
+      order.push(`sent:${transport.sent.length}`);
+    })).toBe(true);
+    expect(order).toEqual(['input', 'sent:0']);
+    expect(transport.sent).toEqual([{ type: 'jump' }]);
+
+    // ölü ve match_end: mesaj yok
+    transport.emit({ type: 'room_state', room: makeRoom([{ ...red, alive: false, health: 0 }, blue]) });
+    expect(store.jump(true)).toBe(false);
+    transport.emit({ type: 'room_state', room: makeRoom([red, blue], { matchStatus: 'match_end' }) });
+    expect(store.jump(true)).toBe(false);
+    expect(transport.sent).toHaveLength(1);
+    store.dispose();
+  });
+
+  it('sends quietWalk with player_input and re-sends when only Shift changes (AC-7)', async () => {
+    const { transport, store } = await joined();
+    store.sendInput(1, 0, true);
+    expect(transport.sent[0]).toMatchObject({ type: 'player_input', moveForward: 1, quietWalk: true });
+    store.sendInput(1, 0);
+    expect(transport.sent[1]).not.toHaveProperty('quietWalk');
+
+    const base = { moveForward: 0, moveRight: 0, yawRad: 0.5, pitchRad: 0, quietWalk: false };
+    expect(shouldSendInput(base, { ...base }, false)).toBe(false);
+    expect(shouldSendInput(base, { ...base, quietWalk: true }, false)).toBe(true);
+    expect(shouldSendInput(base, { ...base, yawRad: 0.6 }, false)).toBe(true);
+    expect(shouldSendInput(base, { ...base, moveForward: 1 }, true)).toBe(true);
+    expect(shouldSendInput({ ...base, moveForward: 1 }, { ...base, moveForward: 1 }, false)).toBe(false);
+    expect(shouldSendInput(null, base, false)).toBe(true);
+    store.dispose();
+  });
+
+  it('turns player_sound into remote footstep/land events, ignores own sounds, and stays silent when paused/dead/match_end (AC-6, AC-8)', async () => {
+    const { transport, store, red, blue } = await joined();
+    const events: SoundEvent[] = [];
+    store.onSound((e) => events.push(e));
+    const step = { type: 'player_sound', playerId: 'p-2', sound: 'footstep', origin: { x: 10, y: 0, z: -6 } } as const;
+    const land = { type: 'player_sound', playerId: 'p-2', sound: 'land', origin: { x: 10, y: 0.9, z: -6 } } as const;
+
+    transport.emit(step); // paused
+    expect(events).toHaveLength(0);
+
+    store.setPointerLocked(true);
+    transport.emit(step);
+    transport.emit(land);
+    transport.emit({ ...land, playerId: 'p-1' }); // kendi sesi sunucudan gelmez; gelirse yok sayılır
+    expect(events).toEqual([
+      { kind: 'remote', sound: 'footstep', origin: { x: 10, y: 0, z: -6 } },
+      { kind: 'remote', sound: 'land', origin: { x: 10, y: 0.9, z: -6 } },
+    ]);
+
+    transport.emit({ type: 'room_state', room: makeRoom([{ ...red, alive: false, health: 0 }, blue]) });
+    const afterDeath = events.length;
+    transport.emit(step);
+    transport.emit({ type: 'room_state', room: makeRoom([red, blue], { matchStatus: 'match_end' }) });
+    transport.emit(land);
+    expect(events.filter((e) => e.kind === 'remote')).toHaveLength(2);
+    expect(events.length).toBeGreaterThanOrEqual(afterDeath);
     store.dispose();
   });
 });

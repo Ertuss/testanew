@@ -157,4 +157,38 @@ describe('SoundEngine (AC-4, AC-5, AC-7, AC-8)', () => {
     expect(outOfRange).toBe(false);
     expect(ctx.played[0]!.gain).toBeGreaterThan(ctx.played[1]!.gain);
   });
+
+  it('ships a land sound in the manifest, plays it, attenuates remote footstep/land by distance, and stays silent if land.wav is missing (spec 0004 AC-6, AC-8)', async () => {
+    expect(AUDIO_FILES.land).toBe('/assets/audio/land.wav');
+
+    const ctx = new FakeAudioContext();
+    const engine = new SoundEngine({
+      volume: 1.0,
+      createContext: () => ctx,
+      fetcher: async () => new ArrayBuffer(200),
+    });
+    await engine.unlock();
+    expect(engine.isLoaded('land')).toBe(true);
+    expect(engine.play('land')).toBe(true);
+    expect(engine.playAtDistance('footstep', { x: 0, y: 0, z: 0 }, { x: 3, y: 0, z: 0 })).toBe(true);
+    expect(engine.playAtDistance('footstep', { x: 0, y: 0, z: 0 }, { x: 20, y: 0, z: 0 })).toBe(true);
+    expect(ctx.played[1]!.gain).toBeGreaterThan(ctx.played[2]!.gain);
+    expect(engine.playAtDistance('land', { x: 0, y: 0, z: 0 }, { x: 5, y: 0.9, z: 0 })).toBe(true);
+    engine.setMuted(true);
+    expect(engine.playAtDistance('land', { x: 0, y: 0, z: 0 }, { x: 5, y: 0, z: 0 })).toBe(false);
+
+    const missingCtx = new FakeAudioContext();
+    const missing = new SoundEngine({
+      createContext: () => missingCtx,
+      fetcher: async (url) => {
+        if (url === AUDIO_FILES.land) throw new Error('404 Not Found');
+        return new ArrayBuffer(200);
+      },
+    });
+    await missing.unlock();
+    expect(missing.isLoaded('land')).toBe(false);
+    expect(() => missing.play('land')).not.toThrow();
+    expect(missing.play('land')).toBe(false);
+    expect(missingCtx.played).toHaveLength(0);
+  });
 });

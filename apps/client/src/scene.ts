@@ -25,6 +25,9 @@ export interface FirstPersonViewState {
   readonly predictedPosition?: Vec3 | null;
 }
 
+
+export const COVER_COLOR = 0x475569;
+export const CRATE_COLOR = 0x8b5a2b;
 /**
  * WebGL bağlamı gerektirmeyen saf Three.js 3B arena sahne grafiği.
  * Ortak ARENA_OBSTACLES geometrisini, 1. şahıs kamerasını ve AK-47/M4 silah modelini yönetir.
@@ -89,13 +92,14 @@ export class ArenaSceneGraph {
     this.addStaticBox('spawn-zone-red', [6, 0.06, 16], [-14, 0.03, 0], 0x7f1d1d);
     this.addStaticBox('spawn-zone-blue', [6, 0.06, 16], [14, 0.03, 0], 0x1e3a8a);
 
-    // Ortak sunucu-istemci siper kutuları (packages/shared ARENA_OBSTACLES)
+    // Ortak sunucu-istemci siper kutuları ve alçak kasalar (packages/shared ARENA_OBSTACLES);
+    // üstünde durulabilen kasalar ahşap tonuyla siperlerden ayrılır.
     for (const box of ARENA_OBSTACLES) {
       this.addStaticBox(
         box.id,
         [box.size.x, box.size.y, box.size.z],
         [box.center.x, box.center.y, box.center.z],
-        0x475569,
+        box.standable ? CRATE_COLOR : COVER_COLOR,
       );
     }
 
@@ -173,7 +177,8 @@ export class ArenaSceneGraph {
     }
 
     const camPos = view.predictedPosition ?? self.position;
-    this.camera.position.set(camPos.x, PLAYER_EYE_HEIGHT, camPos.z);
+    // Kamera gerçek yüksekliği izler: zıplama, kasa üstü, düşme (spec 0004 AC-5)
+    this.camera.position.set(camPos.x, camPos.y + PLAYER_EYE_HEIGHT, camPos.z);
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = view.yawRad + view.recoil.yawRad;
     this.camera.rotation.x = clampPitch(view.pitchRad + view.recoil.pitchRad);

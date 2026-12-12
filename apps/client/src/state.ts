@@ -45,6 +45,35 @@ export interface AppState {
   readonly audioMuted: boolean;
 }
 
+/** Sunucuya en son gönderilen hareket/nişan girdisi. */
+export interface SentInput {
+  readonly moveForward: number;
+  readonly moveRight: number;
+  readonly yawRad: number;
+  readonly pitchRad: number;
+  readonly quietWalk: boolean;
+}
+
+/**
+ * Girdi gönderim kararı: hareket ederken (30 Hz zorunlu gönderimde) ya da herhangi bir alan
+ * değiştiğinde — yalnızca `Shift` değişse bile (spec 0004 AC-7) — gönderilir.
+ */
+export function shouldSendInput(
+  last: SentInput | null,
+  next: SentInput,
+  forceWhenMoving: boolean,
+): boolean {
+  if (forceWhenMoving && (next.moveForward !== 0 || next.moveRight !== 0)) return true;
+  if (!last) return true;
+  return (
+    next.moveForward !== last.moveForward ||
+    next.moveRight !== last.moveRight ||
+    next.yawRad !== last.yawRad ||
+    next.pitchRad !== last.pitchRad ||
+    next.quietWalk !== last.quietWalk
+  );
+}
+
 export type StateListener = (state: AppState) => void;
 export type SoundListener = (event: SoundEvent) => void;
 
@@ -274,7 +303,7 @@ export class AppStateStore {
     }
   }
 
-  sendInput(moveForward: number, moveRight: number): void {
+  sendInput(moveForward: number, moveRight: number, quietWalk = false): void {
     if (this.state.status !== 'success') return;
     const self = this.getSelfPlayer();
     if (!self || !self.alive || this.state.room?.matchStatus !== 'active') return;
@@ -286,10 +315,31 @@ export class AppStateStore {
         moveRight,
         yawRad: this.state.localYawRad,
         pitchRad: this.state.localPitchRad,
+        // Sunucu alan yoksa false sayar
+        ...(quietWalk ? { quietWalk: true } : {}),
       });
     } catch {
       // Bağlantı koptuysa onDisconnect durumu yönetir
     }
+  }
+
+  /**
+   * Zıplama (spec 0004 AC-1): yalnızca oyun içinde (pointerLocked), canlı, aktif maçta ve yerel
+   * öngörücü yerdeyken gönderilir. Önce güncel girdi (`flushInput`), sonra `jump` gider; böylece
+   * sunucu kalkış momentumunu güncel yönle hesaplar. Gönderildiyse true.
+   */
+  jump(localGrounded: boolean, flushInput?: () => void): boolean {
+    if (this.state.status !== 'success' || !this.state.pointerLocked || !localGrounded) return false;
+    const self = this.getSelfPlayer();
+    if (!self || !self.alive || this.state.room?.matchStatus !== 'active') return false;
+
+    flushInput?.();
+    try {
+      this.transport.send({ type: 'jump' });
+    } catch {
+      // Bağlantı koptuysa onDisconnect durumu yönetir
+    }
+    return true;
   }
 
   shoot(nowMs: number = this.clock()): void {
@@ -502,6 +552,15 @@ export class AppStateStore {
           sound: msg.weapon === 'AK-47' ? 'ak47_shot' : 'm4_shot',
           origin: msg.origin,
         });
+        break;
+      }
+      case 'player_sound': {
+        // Spec 0004 AC-8: uzak adım/iniş sesleri; dinleyen ölü, paused ya da match_end iken çalmaz
+        if (this.state.status !== 'success' || !this.state.pointerLocked) break;
+        const self = this.getSelfPlayer();
+        if (!self || !self.alive || this.state.room?.matchStatus !== 'active') break;
+        if (msg.playerId === this.state.playerId) break;
+        this.emitSound({ kind: 'remote', sound: msg.sound, origin: msg.origin });
         break;
       }
       case 'pong': {

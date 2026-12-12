@@ -8,7 +8,8 @@ export type SoundId =
   | 'empty_click'
   | 'hit_marker'
   | 'kill'
-  | 'damage_taken';
+  | 'damage_taken'
+  | 'land';
 
 export const AUDIO_FILES: Readonly<Record<SoundId, string>> = Object.freeze({
   ak47_shot: '/assets/audio/ak47-shot.wav',
@@ -19,6 +20,7 @@ export const AUDIO_FILES: Readonly<Record<SoundId, string>> = Object.freeze({
   hit_marker: '/assets/audio/hit-marker.wav',
   kill: '/assets/audio/kill.wav',
   damage_taken: '/assets/audio/damage-taken.wav',
+  land: '/assets/audio/land.wav',
 });
 
 export interface AudioBufferLike {

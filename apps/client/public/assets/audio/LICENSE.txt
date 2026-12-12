@@ -49,3 +49,8 @@ File Attribution & Source Mapping:
    - Source: 75 CC0 Breaking/Falling/Hit SFX by rubberduck (OpenGameArt, CC0 1.0)
    - URL: https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
    - Original file: bfh1_hit_03.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+
+9. land.wav
+   - Source: 75 CC0 Breaking/Falling/Hit SFX by rubberduck (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+   - Original file: bfh1_wood_hit_02.ogg from sfx_breaking_and_falling.zip (transcoded to 16-bit mono 22050 Hz PCM WAV, trimmed to 0.22 s with a 40 ms fade-out for universal browser support)

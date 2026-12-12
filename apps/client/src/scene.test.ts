@@ -10,7 +10,14 @@ import {
   type PlayerSnapshot,
   type RoomSnapshot,
 } from '@fps/shared';
-import { ArenaSceneGraph, ArenaViewport, BLUE_TEAM_COLOR, RED_TEAM_COLOR } from './scene.js';
+import {
+  ArenaSceneGraph,
+  ArenaViewport,
+  BLUE_TEAM_COLOR,
+  COVER_COLOR,
+  CRATE_COLOR,
+  RED_TEAM_COLOR,
+} from './scene.js';
 
 function makePlayer(overrides: Partial<PlayerSnapshot> & Pick<PlayerSnapshot, 'id' | 'team'>): PlayerSnapshot {
   return {
@@ -258,5 +265,51 @@ describe('ArenaViewport (120 FPS cap, testMode, prefers-reduced-motion / Spec 00
 
     viewport.dispose();
     expect(viewport.isLoopRunning()).toBe(false);
+  });
+
+  it('draws standable crates distinctly from covers and raises the camera with the player height (spec 0004 AC-4, AC-5)', () => {
+    const graph = new ArenaSceneGraph();
+    const crates = ARENA_OBSTACLES.filter((b) => b.standable);
+    expect(crates.length).toBeGreaterThan(0);
+    for (const box of ARENA_OBSTACLES) {
+      const mesh = graph.scene.getObjectByName(box.id) as THREE.Mesh;
+      expect(mesh.position.y).toBeCloseTo(box.center.y, 6);
+      const color = (mesh.material as THREE.MeshStandardMaterial).color.getHex();
+      expect(color).toBe(box.standable ? CRATE_COLOR : COVER_COLOR);
+    }
+
+    const room: RoomSnapshot = {
+      roomCode: 'JMP123',
+      maxPlayers: 10,
+      players: [makePlayer({ id: 'p-red', team: 'red', position: { x: -10, y: 0.9, z: 1 } })],
+      scores: { red: 0, blue: 0 },
+      scoreLimit: 30,
+      matchStatus: 'active',
+      winnerTeam: null,
+      matchResetAtMs: null,
+      serverTimeMs: 1000,
+      killFeed: [],
+    };
+    graph.syncFirstPersonView(room, {
+      localPlayerId: 'p-red',
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+    });
+    expect(graph.camera.position.y).toBeCloseTo(0.9 + PLAYER_EYE_HEIGHT, 6);
+
+    graph.syncFirstPersonView(room, {
+      localPlayerId: 'p-red',
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+      predictedPosition: { x: -10, y: 1.4, z: 1 },
+    });
+    expect(graph.camera.position.y).toBeCloseTo(1.4 + PLAYER_EYE_HEIGHT, 6);
+
+    // Uzak oyuncu işaretçisi gerçek yükseklikte çizilir
+    graph.syncPlayers([makePlayer({ id: 'p-blue', team: 'blue', position: { x: 10, y: 0.7, z: -6 } })], 'p-red');
+    expect(graph.getPlayerMesh('p-blue')?.position.y).toBeCloseTo(0.7, 6);
+    graph.dispose();
   });
 });
