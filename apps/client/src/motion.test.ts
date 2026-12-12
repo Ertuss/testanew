@@ -6,6 +6,7 @@ import {
   LocalMotionPredictor,
   MAX_FPS,
   RemotePlayerInterpolator,
+  selectRenderFrame,
 } from './motion.js';
 
 function makeRemote(id: string, x: number, z: number, yawRad = 0, alive = true): PlayerSnapshot {
@@ -123,5 +124,43 @@ describe('RemotePlayerInterpolator (AC-3)', () => {
     const afterRespawn = interp.applyToPlayers(respawned, 'local')[0]!;
     expect(afterRespawn.position).toEqual({ x: 14, y: 0, z: 6 });
     expect(afterRespawn.yawRad).toBe(Math.PI / 2);
+  });
+});
+
+describe('selectRenderFrame (H-1: rAF kapalı statik mod)', () => {
+  it('draws raw server positions when the frame loop is off, so small server moves are never frozen', () => {
+    const predictor = new LocalMotionPredictor();
+    const interpolator = new RemotePlayerInterpolator();
+    const self0 = makeRemote('self', -14, -6);
+    const enemy0 = makeRemote('enemy', 10, 4, 0);
+    predictor.syncFromServer(self0.position, true);
+    interpolator.ingestSnapshot([self0, enemy0], 'self');
+
+    // Sunucu küçük adımlarla ilerler (< 2,5 m / < 3 m eşik); döngü kapalıyken step() hiç çağrılmaz
+    const self1 = makeRemote('self', -13.4, -6);
+    const enemy1 = makeRemote('enemy', 9.5, 4, 0.8);
+    predictor.syncFromServer(self1.position, false);
+    interpolator.ingestSnapshot([self1, enemy1], 'self');
+
+    const staticFrame = selectRenderFrame([self1, enemy1], 'self', false, predictor, interpolator);
+    expect(staticFrame.predictedPosition).toBeNull();
+    const staticEnemy = staticFrame.players.find((p) => p.id === 'enemy');
+    expect(staticEnemy?.position.x).toBeCloseTo(9.5, 6);
+    expect(staticEnemy?.yawRad).toBeCloseTo(0.8, 6);
+    expect(staticFrame.players.find((p) => p.id === 'self')?.position.x).toBeCloseTo(-13.4, 6);
+
+    // Döngü açıkken öngörülmüş/enterpole edilmiş konumlar kullanılır
+    const loopFrame = selectRenderFrame([self1, enemy1], 'self', true, predictor, interpolator);
+    expect(loopFrame.predictedPosition).toEqual(predictor.getPosition());
+    expect(loopFrame.players.find((p) => p.id === 'enemy')?.position.x).toBeCloseTo(10, 6);
+  });
+
+  it('gives no predicted camera position for a dead local player while the loop runs', () => {
+    const predictor = new LocalMotionPredictor();
+    const interpolator = new RemotePlayerInterpolator();
+    const deadSelf = makeRemote('self', 0, 0, 0, false);
+    predictor.syncFromServer(deadSelf.position, true);
+    const frame = selectRenderFrame([deadSelf], 'self', true, predictor, interpolator);
+    expect(frame.predictedPosition).toBeNull();
   });
 });

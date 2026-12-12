@@ -198,6 +198,32 @@ export class LocalMotionPredictor {
   }
 }
 
+export interface RenderFrameSelection {
+  readonly players: readonly PlayerSnapshot[];
+  readonly predictedPosition: Vec3 | null;
+}
+
+/**
+ * Çizilecek oyuncu konumlarını seçer. Öngörü ve enterpolasyon yalnızca kare döngüsünde
+ * ilerlediğinden, döngü kapalıyken (`testMode` / `prefers-reduced-motion`) ham sunucu durumu çizilir.
+ */
+export function selectRenderFrame(
+  players: readonly PlayerSnapshot[],
+  localPlayerId: string,
+  loopRunning: boolean,
+  localPredictor: LocalMotionPredictor,
+  remoteInterpolator: RemotePlayerInterpolator,
+): RenderFrameSelection {
+  if (!loopRunning) {
+    return { players, predictedPosition: null };
+  }
+  const self = players.find((p) => p.id === localPlayerId) ?? null;
+  return {
+    players: remoteInterpolator.applyToPlayers(players, localPlayerId),
+    predictedPosition: self?.alive ? localPredictor.getPosition() : null,
+  };
+}
+
 interface RemoteTrack {
   currentPos: Vec3;
   targetPos: Vec3;

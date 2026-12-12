@@ -2,7 +2,12 @@ import './styles.css';
 import { SERVER_TICK_MS, type RoomSnapshot } from '@fps/shared';
 import { SoundEngine } from './audio.js';
 import { bindGameControls, type BoundGameControls } from './input.js';
-import { LocalMotionPredictor, MAX_FPS, RemotePlayerInterpolator } from './motion.js';
+import {
+  LocalMotionPredictor,
+  MAX_FPS,
+  RemotePlayerInterpolator,
+  selectRenderFrame,
+} from './motion.js';
 import { ArenaViewport } from './scene.js';
 import { AppStateStore } from './state.js';
 import { WebSocketTransport } from './transport.js';
@@ -96,14 +101,20 @@ const viewport = new ArenaViewport({
     }
 
     remoteInterpolator.step(dtSec);
-    const renderedPlayers = remoteInterpolator.applyToPlayers(state.room.players, state.playerId);
+    const frame = selectRenderFrame(
+      state.room.players,
+      state.playerId,
+      true,
+      localPredictor,
+      remoteInterpolator,
+    );
 
-    viewport.syncRenderedFrame(renderedPlayers, state.room, {
+    viewport.syncRenderedFrame(frame.players, state.room, {
       localPlayerId: state.playerId,
       yawRad: state.localYawRad,
       pitchRad: state.localPitchRad,
       recoil: state.recoil,
-      predictedPosition: self?.alive ? step.position : null,
+      predictedPosition: frame.predictedPosition,
     });
   },
 });
@@ -234,15 +245,21 @@ const unsubscribeScene = store.subscribe((state) => {
     }
   }
 
-  // Normal 120 FPS modda çizimi startLoop yönetir; staticMode/rAF kapalıyken deterministik senkron çiz
+  // Normal 120 FPS modda çizimi startLoop yönetir; rAF kapalıyken ham sunucu durumunu deterministik çiz
   if (!viewport.isLoopRunning()) {
-    const renderedPlayers = remoteInterpolator.applyToPlayers(room.players, state.playerId);
-    viewport.syncRenderedFrame(renderedPlayers, room, {
+    const frame = selectRenderFrame(
+      room.players,
+      state.playerId,
+      false,
+      localPredictor,
+      remoteInterpolator,
+    );
+    viewport.syncRenderedFrame(frame.players, room, {
       localPlayerId: state.playerId,
       yawRad: state.localYawRad,
       pitchRad: state.localPitchRad,
       recoil: state.recoil,
-      predictedPosition: self?.alive ? localPredictor.getPosition() : null,
+      predictedPosition: frame.predictedPosition,
     });
   }
 });

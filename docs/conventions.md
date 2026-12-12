@@ -36,6 +36,7 @@
 ## Known traps
 <!-- Boş başlatıldı. Yalnızca inceleme/triage sürecinde gerçek bulgu olarak doğrulanan yığın tuzakları eklenir:
      "<tuzak> — <bunun yerine ne yapılmalı> — <spec/bulgu kaynağından>". -->
+- Kare döngüsüyle ilerleyen durum (öngörü/enterpolasyon) döngü kapalıyken (`testMode` / `prefers-reduced-motion`) hiç ilerlemez — statik çizim yolu ham sunucu durumunu kullanmalıdır (`selectRenderFrame`) — spec 0003, review round 1 H-1.
 
 ## Enforced by tooling
 - `tsc --noEmit`: `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes` uyumlu tip güvenliği.
