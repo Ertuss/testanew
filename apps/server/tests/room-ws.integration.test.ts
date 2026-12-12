@@ -1,0 +1,214 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { parseServerMessage, type ClientMessage, type ServerMessage } from '@fps/shared';
+import { startGameServer, type RunningGameServer } from '../src/net/ws-server.js';
+
+class TestClient {
+  private readonly queue: ServerMessage[] = [];
+  private readonly waiters: Array<(msg: ServerMessage) => void> = [];
+
+  private constructor(private readonly ws: WebSocket) {
+    ws.on('message', (data) => {
+      const text = typeof data === 'string' ? data : data.toString('utf8');
+      const parsed = parseServerMessage(text);
+      if (!parsed.ok) return;
+      const waiter = this.waiters.shift();
+      if (waiter) waiter(parsed.value);
+      else this.queue.push(parsed.value);
+    });
+  }
+
+  static async connect(url: string): Promise<TestClient> {
+    const ws = new WebSocket(url);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', (err) => reject(err));
+    });
+    return new TestClient(ws);
+  }
+
+  send(msg: ClientMessage): void {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  nextMessage(timeoutMs = 2000): Promise<ServerMessage> {
+    const queued = this.queue.shift();
+    if (queued) {
+      return Promise.resolve(queued);
+    }
+    return new Promise<ServerMessage>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.indexOf(onMsg);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        reject(new Error('Timed out waiting for WebSocket message'));
+      }, timeoutMs);
+
+      const onMsg = (msg: ServerMessage) => {
+        clearTimeout(timer);
+        resolve(msg);
+      };
+      this.waiters.push(onMsg);
+    });
+  }
+
+  expectNoMessage(waitMs = 120): Promise<void> {
+    if (this.queue.length > 0) {
+      return Promise.reject(new Error(`Unexpected queued message: ${JSON.stringify(this.queue[0])}`));
+    }
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.indexOf(onMsg);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        resolve();
+      }, waitMs);
+
+      const onMsg = (msg: ServerMessage) => {
+        clearTimeout(timer);
+        reject(new Error(`Unexpected message received: ${JSON.stringify(msg)}`));
+      };
+      this.waiters.push(onMsg);
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.ws.readyState === WebSocket.CLOSED) return;
+    await new Promise<void>((resolve) => {
+      this.ws.once('close', () => resolve());
+      this.ws.close();
+    });
+  }
+}
+
+describe('WebSocket room integration (AC-3, AC-4, AC-5, AC-6, AC-8, AC-9)', () => {
+  let server: RunningGameServer | null = null;
+  const openClients: TestClient[] = [];
+
+  afterEach(async () => {
+    while (openClients.length > 0) {
+      const client = openClients.pop();
+      if (client) await client.close();
+    }
+    if (server) {
+      await server.close();
+      server = null;
+    }
+  });
+
+  async function connectClient(url: string): Promise<TestClient> {
+    const c = await TestClient.connect(url);
+    openClients.push(c);
+    return c;
+  }
+
+  it('creates a room, balances 10 players (5v5) with case-insensitive code, and rejects 11th with ROOM_FULL', async () => {
+    server = await startGameServer({ port: 0 });
+    const host = await connectClient(server.url);
+    host.send({ type: 'create_room', nickname: 'Kaptan' });
+
+    const created = await host.nextMessage();
+    expect(created.type).toBe('room_joined');
+    if (created.type !== 'room_joined') return;
+
+    const roomCode = created.room.roomCode;
+    expect(roomCode).toHaveLength(6);
+    expect(roomCode).not.toMatch(/[0O1I]/);
+    expect(created.room.players[0]).toMatchObject({
+      nickname: 'Kaptan',
+      team: 'red',
+      weapon: 'AK-47',
+      health: 100,
+    });
+
+    const peers: TestClient[] = [host];
+    for (let i = 2; i <= 10; i += 1) {
+      const peer = await connectClient(server.url);
+      peer.send({ type: 'join_room', roomCode: roomCode.toLowerCase(), nickname: `Oyuncu${i}` });
+      const joined = await peer.nextMessage();
+      expect(joined.type).toBe('room_joined');
+      if (joined.type === 'room_joined') {
+        const reds = joined.room.players.filter((p) => p.team === 'red').length;
+        const blues = joined.room.players.filter((p) => p.team === 'blue').length;
+        expect(Math.abs(reds - blues)).toBeLessThanOrEqual(1);
+      }
+      // Drain broadcast room_state on existing peers
+      for (const existing of peers) {
+        const update = await existing.nextMessage();
+        expect(update.type).toBe('room_state');
+      }
+      peers.push(peer);
+    }
+
+    const eleventh = await connectClient(server.url);
+    eleventh.send({ type: 'join_room', roomCode, nickname: 'Oyuncu11' });
+    const errMsg = await eleventh.nextMessage();
+    expect(errMsg).toMatchObject({ type: 'error', code: 'ROOM_FULL' });
+
+    // Existing room players should receive no mutation after rejected join
+    await host.expectNoMessage();
+  });
+
+  it('rejects non-existent or malformed room codes with ROOM_NOT_FOUND (AC-6)', async () => {
+    server = await startGameServer({ port: 0 });
+    const client = await connectClient(server.url);
+
+    client.send({ type: 'join_room', roomCode: 'ZZZZZZ', nickname: 'Deneme' });
+    expect(await client.nextMessage()).toMatchObject({ type: 'error', code: 'ROOM_NOT_FOUND' });
+
+    client.send({ type: 'join_room', roomCode: '0O1I', nickname: 'Deneme' });
+    expect(await client.nextMessage()).toMatchObject({ type: 'error', code: 'ROOM_NOT_FOUND' });
+  });
+
+  it('isolates rooms so Room B never receives updates from Room A (AC-8)', async () => {
+    server = await startGameServer({ port: 0 });
+    const a1 = await connectClient(server.url);
+    const b1 = await connectClient(server.url);
+
+    a1.send({ type: 'create_room', nickname: 'Alfa1' });
+    const aJoined = await a1.nextMessage();
+    expect(aJoined.type).toBe('room_joined');
+    if (aJoined.type !== 'room_joined') return;
+
+    b1.send({ type: 'create_room', nickname: 'Beta1' });
+    const bJoined = await b1.nextMessage();
+    expect(bJoined.type).toBe('room_joined');
+
+    const a2 = await connectClient(server.url);
+    a2.send({ type: 'join_room', roomCode: aJoined.room.roomCode, nickname: 'Alfa2' });
+    expect((await a2.nextMessage()).type).toBe('room_joined');
+    expect((await a1.nextMessage()).type).toBe('room_state');
+
+    await b1.expectNoMessage();
+  });
+
+  it('removes disconnected player, preserves remaining teams, and closes empty room (AC-9)', async () => {
+    server = await startGameServer({ port: 0 });
+    const p1 = await connectClient(server.url);
+    const p2 = await connectClient(server.url);
+
+    p1.send({ type: 'create_room', nickname: 'Birinci' });
+    const j1 = await p1.nextMessage();
+    if (j1.type !== 'room_joined') throw new Error('expected room_joined');
+    const code = j1.room.roomCode;
+
+    p2.send({ type: 'join_room', roomCode: code, nickname: 'Ikinci' });
+    expect((await p2.nextMessage()).type).toBe('room_joined');
+    expect((await p1.nextMessage()).type).toBe('room_state');
+
+    // p1 disconnects unexpectedly -> p2 stays blue and sees only itself
+    await p1.close();
+    const afterP1Drop = await p2.nextMessage();
+    expect(afterP1Drop.type).toBe('room_state');
+    if (afterP1Drop.type === 'room_state') {
+      expect(afterP1Drop.room.players).toHaveLength(1);
+      expect(afterP1Drop.room.players[0]).toMatchObject({ nickname: 'Ikinci', team: 'blue' });
+    }
+
+    // p2 leaves explicitly -> room closes
+    p2.send({ type: 'leave_room' });
+    expect(await p2.nextMessage()).toEqual({ type: 'room_left' });
+
+    const p3 = await connectClient(server.url);
+    p3.send({ type: 'join_room', roomCode: code, nickname: 'Ucuncu' });
+    expect(await p3.nextMessage()).toMatchObject({ type: 'error', code: 'ROOM_NOT_FOUND' });
+  });
+});
