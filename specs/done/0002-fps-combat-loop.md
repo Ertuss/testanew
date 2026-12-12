@@ -1,6 +1,6 @@
 # Spec 0002 — fps-combat-loop
 
-- Status: In progress
+- Status: Shipped
 - Mode: lite
 - Plan: `specs/plans/0002-plan.md`
 - Self-critique: done
@@ -42,28 +42,33 @@ Yürüyen iskelet (`0001`) üzerine tam oynanabilir 1. şahıs Counter-Strike ta
   - VDS'e SSH deploy (ayrı aşama)
 
 ## Acceptance criteria
-- [ ] AC-1 — **Sunucu yetkili hareket ve çarpışma:** Aktif oyuncu `WASD` girdisiyle sabit tick simülasyonunda hareket eder; aşırı hız girdileri hız üst sınırına kırpılır ve oyuncu harita sınır duvarları ile siper kutularının içinden geçemez.
-- [ ] AC-2 — **Ateş hızı, şarjör ve doldurma:** Her atış şarjörü 1 eksiltir ve silahın `fireIntervalMs` aralığından sık ateş istekleri reddedilir; şarjör `0` iken ateş durur, doldurma (`R` veya boş şarjör) `reloadMs` süresi dolunca şarjörü `30`'a tamamlar.
-- [ ] AC-3 — **Silaha özgü geri tepme uygulaması (BR-3):** Ardışık atışlarda `AK-47` ve `M4` kendi deterministik geri tepme eğrilerini sunucu atış yönüne ve istemci 1. şahıs kamerasına uygular; ateş kesildikten sonra geri tepme başlangıca toparlanır.
-- [ ] AC-4 — **Yetkili raycast isabet, siper koruması ve dost ateşi engeli (BR-4):** Rakibe engelsiz doğrultulan atış silah hasarını (`AK-47: 36`, `M4: 29`) düşer ve vuran oyuncuya isabet onayı verir; aradaki duvar/siper isabeti engeller; takım arkadaşına isabet eden atış hasar vermez ve skor yazmaz.
-- [ ] AC-5 — **Ölüm, K/D skoru, kill-feed ve 3 sn yeniden doğma (BR-5):** Canı `<= 0` olan oyuncunun canı `0` olur, ölü durumda ateş/hareket edemez ve tekrar hasar alamaz; vuran oyuncunun `kills`, ölenin `deaths` ve takım skoru `+1` artar, kill-feed yayınlanır ve tam `3000 ms` sonra oyuncu kendi doğma noktasında `100` can ve `30` mermiyle yeniden doğar.
-- [ ] AC-6 — **30 skor maç bitişi ve 5 sn sonra yeni maç (BR-6):** Bir takım `30` skora ulaştığında maç `match_end` durumuna geçer, kazanan takım ve skor tablosu yayınlanır, hareket/ateş durur; tam `5000 ms` sonra skorlar, K/D, canlar (`100`), şarjörler (`30`) ve konumlar sıfırlanarak yeni maç başlar.
-- [ ] AC-7 — **Taktiksel FPS arayüzü, 1. şahıs silah modeli ve HUD:** 1. şahıs kamera ile `AK-47`/`M4` silah görünümü çizilir; oyun içi HUD `paused` ve `playing` durumlarında oda kodunu, Kırmızı–Mavi takım skorunu, can/şarjör (`30 / 30`), nişangâh, hit-marker, kill-feed ve `Tab` skor tablosunu gösterir.
-- [ ] AC-8 — **Ölüm ve maç sonu katmanları (`eliminated`, `match_end`):** Oyuncu öldüğünde `eliminated` geri sayım katmanı, maç bittiğinde `match_end` kazanan + final skor tablosu + geri sayım katmanı görünür ve süreler dolunca oyun durumuna döner.
-- [ ] AC-9 — **Savaş güvenliği, oda izolasyonu ve XSS koruması:** İstemcinin gönderdiği yetkisiz/sahte can, hasar veya skor alanları sunucu durumunu değiştiremez; savaş/kill-feed/skor olayları yalnızca ilgili odaya gider; kill-feed ve skor tablosundaki takma adlar yalnızca düz metin (`textContent`) olarak işlenir.
+- [x] AC-1 — **Sunucu yetkili hareket ve çarpışma:** Aktif oyuncu `WASD` girdisiyle sabit tick simülasyonunda hareket eder; aşırı hız girdileri hız üst sınırına kırpılır ve oyuncu harita sınır duvarları ile siper kutularının içinden geçemez.
+- [x] AC-2 — **Ateş hızı, şarjör ve doldurma:** Her atış şarjörü 1 eksiltir ve silahın `fireIntervalMs` aralığından sık ateş istekleri reddedilir; şarjör `0` iken ateş durur, doldurma (`R` veya boş şarjör) `reloadMs` süresi dolunca şarjörü `30`'a tamamlar.
+- [x] AC-3 — **Silaha özgü geri tepme uygulaması (BR-3):** Ardışık atışlarda `AK-47` ve `M4` kendi deterministik geri tepme eğrilerini sunucu atış yönüne ve istemci 1. şahıs kamerasına uygular; ateş kesildikten sonra geri tepme başlangıca toparlanır.
+- [x] AC-4 — **Yetkili raycast isabet, siper koruması ve dost ateşi engeli (BR-4):** Rakibe engelsiz doğrultulan atış silah hasarını (`AK-47: 36`, `M4: 29`) düşer ve vuran oyuncuya isabet onayı verir; aradaki duvar/siper isabeti engeller; takım arkadaşına isabet eden atış hasar vermez ve skor yazmaz.
+- [x] AC-5 — **Ölüm, K/D skoru, kill-feed ve 3 sn yeniden doğma (BR-5):** Canı `<= 0` olan oyuncunun canı `0` olur, ölü durumda ateş/hareket edemez ve tekrar hasar alamaz; vuran oyuncunun `kills`, ölenin `deaths` ve takım skoru `+1` artar, kill-feed yayınlanır ve tam `3000 ms` sonra oyuncu kendi doğma noktasında `100` can ve `30` mermiyle yeniden doğar.
+- [x] AC-6 — **30 skor maç bitişi ve 5 sn sonra yeni maç (BR-6):** Bir takım `30` skora ulaştığında maç `match_end` durumuna geçer, kazanan takım ve skor tablosu yayınlanır, hareket/ateş durur; tam `5000 ms` sonra skorlar, K/D, canlar (`100`), şarjörler (`30`) ve konumlar sıfırlanarak yeni maç başlar.
+- [x] AC-7 — **Taktiksel FPS arayüzü, 1. şahıs silah modeli ve HUD:** 1. şahıs kamera ile `AK-47`/`M4` silah görünümü çizilir; oyun içi HUD `paused` ve `playing` durumlarında oda kodunu, Kırmızı–Mavi takım skorunu, can/şarjör (`30 / 30`), nişangâh, hit-marker, kill-feed ve `Tab` skor tablosunu gösterir.
+- [x] AC-8 — **Ölüm ve maç sonu katmanları (`eliminated`, `match_end`):** Oyuncu öldüğünde `eliminated` geri sayım katmanı, maç bittiğinde `match_end` kazanan + final skor tablosu + geri sayım katmanı görünür ve süreler dolunca oyun durumuna döner.
+- [x] AC-9 — **Savaş güvenliği, oda izolasyonu ve XSS koruması:** İstemcinin gönderdiği yetkisiz/sahte can, hasar veya skor alanları sunucu durumunu değiştiremez; savaş/kill-feed/skor olayları yalnızca ilgili odaya gider; kill-feed ve skor tablosundaki takma adlar yalnızca düz metin (`textContent`) olarak işlenir.
+
+## Verification evidence
+- `CHECK GREEN (full, 5 steps, 13 s) @9ae44e8` (`./scripts/check` — 43 unit + 7 integration = 50 test; `git diff --name-only 9ae44e8 HEAD -- . ':!specs/'` boş)
+- UI ekran görüntüleri: `S-1..S-4 agent-captured, judged by Ertuss at SHIP, 2026-12-12`
+- Kasıtlı kırma doğrulaması (dış geçici kopyada 4/4 RED): `AC-1` (siper çarpışması), `AC-4` (dost ateşi engeli), `AC-5` (3 sn respawn), `AC-9` (sahte alan reddi)
 
 ## Definition of Done
-- [ ] Every acceptance criterion mapped to proof (test or reproducible observation)
-- [ ] `scripts/check` green
-- [ ] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
-- [ ] Docs / ADRs updated if behavior or architecture changed
-- [ ] Spec moved to `specs/done/` (it becomes immutable there)
+- [x] Every acceptance criterion mapped to proof (test or reproducible observation)
+- [x] `scripts/check` green
+- [x] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
+- [x] Docs / ADRs updated if behavior or architecture changed
+- [x] Spec moved to `specs/done/` (it becomes immutable there)
 
 ## Scorecard (fill at ship — honest numbers make the process improvable)
 | Metric | Value |
 |---|---|
-| Spec revisions | |
-| Fix rounds | |
-| Review findings: real / noise / deferred | |
-| Regressions introduced | |
-| Bugs escaped to production | |
+| Spec revisions | 1 |
+| Fix rounds | 1 |
+| Review findings: real / noise / deferred | 5 / 0 / 3 (B-3, B-4, B-5) |
+| Regressions introduced | 0 |
+| Bugs escaped to production | 0 |
