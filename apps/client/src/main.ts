@@ -1,15 +1,24 @@
 import './styles.css';
-import { SERVER_TICK_MS } from '@fps/shared';
+import { SERVER_TICK_MS, type RoomSnapshot } from '@fps/shared';
+import { SoundEngine } from './audio.js';
+import { bindGameControls, type BoundGameControls } from './input.js';
+import { LocalMotionPredictor, MAX_FPS, RemotePlayerInterpolator } from './motion.js';
 import { ArenaViewport } from './scene.js';
 import { AppStateStore } from './state.js';
 import { WebSocketTransport } from './transport.js';
 import { AppView } from './ui/app-view.js';
 
-const MOUSE_SENSITIVITY_RAD_PER_PX = 0.0022;
+const PING_INTERVAL_MS = 2000;
 
 function isTestMode(): boolean {
   const params = new URLSearchParams(window.location.search);
   return params.get('testMode') === '1' || import.meta.env.VITE_TEST_MODE === '1';
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false;
 }
 
 function resolveWsUrl(): string {
@@ -23,6 +32,8 @@ function resolveWsUrl(): string {
 }
 
 const testMode = isTestMode();
+const reducedMotion = prefersReducedMotion();
+const staticOrSilentMode = testMode || reducedMotion;
 if (testMode) {
   document.documentElement.classList.add('test-mode');
 }
@@ -36,15 +47,69 @@ if (!appRoot || !canvasRoot) {
 
 const transport = new WebSocketTransport(resolveWsUrl());
 const store = new AppStateStore(transport);
+const soundEngine = new SoundEngine({
+  disabled: staticOrSilentMode,
+  volume: store.getState().audioVolume,
+  muted: store.getState().audioMuted,
+});
+const localPredictor = new LocalMotionPredictor();
+const remoteInterpolator = new RemotePlayerInterpolator();
+
+let controls: BoundGameControls | null = null;
+
+const unlockAudio = () => {
+  void soundEngine.unlock();
+};
+
 const viewport = new ArenaViewport({
   container: canvasRoot,
   testMode,
+  reducedMotion,
+  maxFps: MAX_FPS,
+  onFpsChange: (fps) => {
+    store.setFps(fps);
+  },
   onFrame: (elapsedMs) => {
     store.stepVisualRecoil(elapsedMs);
+    const state = store.getState();
+    if (state.status !== 'success' || !state.room || !state.playerId) return;
+
+    const dtSec = elapsedMs / 1000;
+    const self = state.room.players.find((p) => p.id === state.playerId) ?? null;
+    const canMove = Boolean(
+      state.pointerLocked && self?.alive && state.room.matchStatus === 'active',
+    );
+    const move = controls?.getMovementInput() ?? { moveForward: 0, moveRight: 0 };
+
+    const step = localPredictor.step(
+      {
+        moveForward: move.moveForward,
+        moveRight: move.moveRight,
+        yawRad: state.localYawRad,
+      },
+      dtSec,
+      canMove,
+    );
+
+    if (step.footstepTriggered && canMove) {
+      soundEngine.play('footstep', 0.55);
+    }
+
+    remoteInterpolator.step(dtSec);
+    const renderedPlayers = remoteInterpolator.applyToPlayers(state.room.players, state.playerId);
+
+    viewport.syncRenderedFrame(renderedPlayers, state.room, {
+      localPlayerId: state.playerId,
+      yawRad: state.localYawRad,
+      pitchRad: state.localPitchRad,
+      recoil: state.recoil,
+      predictedPosition: self?.alive ? step.position : null,
+    });
   },
 });
 
 const requestPointerLock = () => {
+  unlockAudio();
   const target = viewport.getCanvas() ?? canvasRoot;
   if (typeof target.requestPointerLock === 'function') {
     target.requestPointerLock();
@@ -55,134 +120,144 @@ const view = new AppView(appRoot, store, {
   onRequestPlay: requestPointerLock,
 });
 
-const pressedKeys = new Set<string>();
-let isMouseDown = false;
 let lastSentForward = 0;
 let lastSentRight = 0;
 let lastSentYaw = 0;
 let lastSentPitch = 0;
 
-const handlePointerLockChange = () => {
-  const locked = document.pointerLockElement !== null;
-  store.setPointerLocked(locked);
-  if (!locked) {
-    pressedKeys.clear();
-    isMouseDown = false;
-    store.sendInput(0, 0);
-  }
-};
-
-const handleMouseMove = (event: MouseEvent) => {
-  if (!store.getState().pointerLocked) return;
-  const deltaYaw = -event.movementX * MOUSE_SENSITIVITY_RAD_PER_PX;
-  const deltaPitch = -event.movementY * MOUSE_SENSITIVITY_RAD_PER_PX;
-  store.updateLocalLook(deltaYaw, deltaPitch);
-};
-
 const flushInputIfChanged = (forceWhenMoving: boolean) => {
   const state = store.getState();
-  if (state.status !== 'success' || !state.pointerLocked) return;
+  if (state.status !== 'success' || !state.pointerLocked || !controls) return;
 
-  const fwd = (pressedKeys.has('KeyW') ? 1 : 0) - (pressedKeys.has('KeyS') ? 1 : 0);
-  const right = (pressedKeys.has('KeyD') ? 1 : 0) - (pressedKeys.has('KeyA') ? 1 : 0);
-
+  const { moveForward, moveRight } = controls.getMovementInput();
   if (
-    (forceWhenMoving && (fwd !== 0 || right !== 0)) ||
-    fwd !== lastSentForward ||
-    right !== lastSentRight ||
+    (forceWhenMoving && (moveForward !== 0 || moveRight !== 0)) ||
+    moveForward !== lastSentForward ||
+    moveRight !== lastSentRight ||
     state.localYawRad !== lastSentYaw ||
     state.localPitchRad !== lastSentPitch
   ) {
-    lastSentForward = fwd;
-    lastSentRight = right;
+    lastSentForward = moveForward;
+    lastSentRight = moveRight;
     lastSentYaw = state.localYawRad;
     lastSentPitch = state.localPitchRad;
-    store.sendInput(fwd, right);
+    store.sendInput(moveForward, moveRight);
   }
 };
 
-const handleMouseDown = (event: MouseEvent) => {
-  if (event.button !== 0) return;
-  if (!store.getState().pointerLocked) return;
-  isMouseDown = true;
-  // M-2: Ani nişan (flick) atışlarında son nişan açısını ateşten önce sunucuya ilet
-  flushInputIfChanged(false);
-  store.shoot();
-};
-
-const handleMouseUp = (event: MouseEvent) => {
-  if (event.button === 0) {
-    isMouseDown = false;
-  }
-};
-
-const handleKeyDown = (event: KeyboardEvent) => {
-  const state = store.getState();
-  if (state.status !== 'success') return;
-
-  if (event.code === 'Tab') {
-    event.preventDefault();
-    store.setScoreboardOpen(true);
-    return;
-  }
-
-  if (!state.pointerLocked) return;
-
-  if (event.code === 'KeyR') {
-    store.reload();
-    return;
-  }
-
-  pressedKeys.add(event.code);
-};
-
-const handleKeyUp = (event: KeyboardEvent) => {
-  if (event.code === 'Tab') {
-    store.setScoreboardOpen(false);
-    return;
-  }
-  pressedKeys.delete(event.code);
-};
-
-document.addEventListener('pointerlockchange', handlePointerLockChange);
-window.addEventListener('mousemove', handleMouseMove);
-window.addEventListener('mousedown', handleMouseDown);
-window.addEventListener('mouseup', handleMouseUp);
-window.addEventListener('keydown', handleKeyDown);
-window.addEventListener('keyup', handleKeyUp);
+controls = bindGameControls({
+  store,
+  onUserGesture: unlockAudio,
+  onBeforeShoot: () => flushInputIfChanged(false),
+});
 
 // 30 Hz sabit girdi gönderimi (yalnızca hareket/nişan aktifken veya değiştiğinde)
 const inputTimer = window.setInterval(() => {
   const state = store.getState();
-  if (state.status !== 'success' || !state.pointerLocked) return;
+  if (state.status !== 'success' || !state.pointerLocked || !controls) return;
 
   flushInputIfChanged(true);
 
-  if (isMouseDown) {
+  if (controls.isMouseDown()) {
     store.shoot();
   }
 }, Math.round(SERVER_TICK_MS));
 
+// Periyodik RTT Ping ölçümü (testMode ve prefers-reduced-motion altında kapalı)
+const pingTimer = staticOrSilentMode
+  ? null
+  : window.setInterval(() => {
+      store.sendPing();
+    }, PING_INTERVAL_MS);
+
+const unsubscribeSound = store.onSound((event) => {
+  if (event.kind === 'local') {
+    soundEngine.play(event.sound);
+    return;
+  }
+
+  const state = store.getState();
+  const self = state.room?.players.find((p) => p.id === state.playerId) ?? null;
+  const listenerPos = localPredictor.getPosition() ?? self?.position ?? null;
+  if (listenerPos) {
+    soundEngine.playAtDistance(event.sound, listenerPos, event.origin);
+  }
+});
+
+let prevRoomRef: RoomSnapshot | null = null;
+let prevRoomCode: string | null = null;
+let prevSelfAlive = false;
+let prevMatchStatus: RoomSnapshot['matchStatus'] | null = null;
+
 const unsubscribeScene = store.subscribe((state) => {
-  viewport.updateFromState(state.room, {
-    localPlayerId: state.playerId,
-    yawRad: state.localYawRad,
-    pitchRad: state.localPitchRad,
-    recoil: state.recoil,
-  });
+  soundEngine.setVolume(state.audioVolume);
+  soundEngine.setMuted(state.audioMuted);
+
+  if (state.status !== 'success' || !state.room || !state.playerId) {
+    localPredictor.reset();
+    remoteInterpolator.reset();
+    prevRoomRef = null;
+    prevRoomCode = null;
+    prevSelfAlive = false;
+    prevMatchStatus = null;
+    viewport.syncRenderedFrame([], null, {
+      localPlayerId: null,
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: state.recoil,
+      predictedPosition: null,
+    });
+    return;
+  }
+
+  const room = state.room;
+  const self = room.players.find((p) => p.id === state.playerId) ?? null;
+
+  if (room !== prevRoomRef) {
+    const justJoinedRoom = prevRoomCode !== room.roomCode;
+    const justRespawned = !prevSelfAlive && Boolean(self?.alive);
+    const matchJustReset = prevMatchStatus === 'match_end' && room.matchStatus === 'active';
+    const forceSnap = justJoinedRoom || justRespawned || matchJustReset;
+
+    if (self) {
+      localPredictor.syncFromServer(self.position, forceSnap);
+    }
+    remoteInterpolator.ingestSnapshot(room.players, state.playerId);
+
+    prevRoomRef = room;
+    prevRoomCode = room.roomCode;
+    prevSelfAlive = Boolean(self?.alive);
+    prevMatchStatus = room.matchStatus;
+
+    if (justJoinedRoom && !staticOrSilentMode) {
+      store.sendPing();
+    }
+  }
+
+  // Normal 120 FPS modda çizimi startLoop yönetir; staticMode/rAF kapalıyken deterministik senkron çiz
+  if (!viewport.isLoopRunning()) {
+    const renderedPlayers = remoteInterpolator.applyToPlayers(room.players, state.playerId);
+    viewport.syncRenderedFrame(renderedPlayers, room, {
+      localPlayerId: state.playerId,
+      yawRad: state.localYawRad,
+      pitchRad: state.localPitchRad,
+      recoil: state.recoil,
+      predictedPosition: self?.alive ? localPredictor.getPosition() : null,
+    });
+  }
 });
 
 window.addEventListener('beforeunload', () => {
   window.clearInterval(inputTimer);
-  document.removeEventListener('pointerlockchange', handlePointerLockChange);
-  window.removeEventListener('mousemove', handleMouseMove);
-  window.removeEventListener('mousedown', handleMouseDown);
-  window.removeEventListener('mouseup', handleMouseUp);
-  window.removeEventListener('keydown', handleKeyDown);
-  window.removeEventListener('keyup', handleKeyUp);
+  if (pingTimer !== null) {
+    window.clearInterval(pingTimer);
+  }
+  controls?.dispose();
+  unsubscribeSound();
   unsubscribeScene();
   view.dispose();
   viewport.dispose();
+  soundEngine.dispose();
   store.dispose();
   transport.disconnect();
 });

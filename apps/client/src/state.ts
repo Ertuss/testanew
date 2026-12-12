@@ -10,7 +10,9 @@ import {
   type RecoilState,
   type RoomSnapshot,
   type ServerMessage,
+  type Vec3,
 } from '@fps/shared';
+import type { SoundId } from './audio.js';
 import type { Transport } from './transport.js';
 
 export type ScreenStatus = 'empty' | 'loading' | 'error' | 'success' | 'disconnected';
@@ -18,6 +20,10 @@ export type ScreenStatus = 'empty' | 'loading' | 'error' | 'success' | 'disconne
 export type LastAction =
   | { readonly kind: 'create_room'; readonly nickname: string }
   | { readonly kind: 'join_room'; readonly roomCode: string; readonly nickname: string };
+
+export type SoundEvent =
+  | { readonly kind: 'local'; readonly sound: SoundId }
+  | { readonly kind: 'remote'; readonly sound: SoundId; readonly origin: Vec3 };
 
 export interface AppState {
   readonly status: ScreenStatus;
@@ -33,9 +39,14 @@ export interface AppState {
   readonly localYawRad: number;
   readonly localPitchRad: number;
   readonly recoil: RecoilState;
+  readonly fps: number;
+  readonly pingMs: number | null;
+  readonly audioVolume: number;
+  readonly audioMuted: boolean;
 }
 
 export type StateListener = (state: AppState) => void;
+export type SoundListener = (event: SoundEvent) => void;
 
 const HIT_MARKER_DURATION_MS = 180;
 
@@ -54,15 +65,25 @@ export class AppStateStore {
     localYawRad: 0,
     localPitchRad: 0,
     recoil: createRecoilState(),
+    fps: 0,
+    pingMs: null,
+    audioVolume: 0.7,
+    audioMuted: false,
   };
 
   private lastShotAtMs = -Infinity;
   private hitMarkerTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<StateListener>();
+  private readonly soundListeners = new Set<SoundListener>();
   private readonly unsubMessage: () => void;
   private readonly unsubDisconnect: () => void;
+  private readonly clock: () => number;
 
-  constructor(private readonly transport: Transport) {
+  constructor(
+    private readonly transport: Transport,
+    clock: () => number = Date.now,
+  ) {
+    this.clock = clock;
     this.unsubMessage = transport.onMessage((msg) => this.handleServerMessage(msg));
     this.unsubDisconnect = transport.onDisconnect(() => this.handleDisconnect());
   }
@@ -76,6 +97,13 @@ export class AppStateStore {
     listener(this.state);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  onSound(listener: SoundListener): () => void {
+    this.soundListeners.add(listener);
+    return () => {
+      this.soundListeners.delete(listener);
     };
   }
 
@@ -188,12 +216,46 @@ export class AppStateStore {
 
   setPointerLocked(locked: boolean): void {
     if (this.state.pointerLocked === locked) return;
-    this.setState({ ...this.state, pointerLocked: locked });
+    this.setState({
+      ...this.state,
+      pointerLocked: locked,
+      scoreboardOpen: locked ? this.state.scoreboardOpen : false,
+    });
   }
 
   setScoreboardOpen(open: boolean): void {
     if (this.state.scoreboardOpen === open) return;
     this.setState({ ...this.state, scoreboardOpen: open });
+  }
+
+  setFps(fps: number): void {
+    const safe = Number.isFinite(fps) ? Math.max(0, Math.min(120, Math.round(fps))) : 0;
+    if (this.state.fps === safe) return;
+    this.setState({ ...this.state, fps: safe });
+  }
+
+  setAudioVolume(volume: number): void {
+    const clamped = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0;
+    if (this.state.audioVolume === clamped) return;
+    this.setState({ ...this.state, audioVolume: clamped });
+  }
+
+  setAudioMuted(muted: boolean): void {
+    if (this.state.audioMuted === muted) return;
+    this.setState({ ...this.state, audioMuted: muted });
+  }
+
+  toggleAudioMuted(): void {
+    this.setAudioMuted(!this.state.audioMuted);
+  }
+
+  sendPing(nowMs: number = this.clock()): void {
+    if (this.state.status !== 'success') return;
+    try {
+      this.transport.send({ type: 'ping', clientTimeMs: nowMs });
+    } catch {
+      // Bağlantı koptuysa onDisconnect durumu yönetir
+    }
   }
 
   updateLocalLook(deltaYawRad: number, deltaPitchRad: number): void {
@@ -230,8 +292,8 @@ export class AppStateStore {
     }
   }
 
-  shoot(nowMs: number = Date.now()): void {
-    if (this.state.status !== 'success') return;
+  shoot(nowMs: number = this.clock()): void {
+    if (this.state.status !== 'success' || !this.state.pointerLocked) return;
     const self = this.getSelfPlayer();
     if (!self || !self.alive || this.state.room?.matchStatus !== 'active' || self.reloading) {
       return;
@@ -246,6 +308,12 @@ export class AppStateStore {
     if (self.ammo > 0) {
       const nextRecoil = applyRecoilShot(weapon.id, this.state.recoil);
       this.setState({ ...this.state, recoil: nextRecoil });
+      this.emitSound({
+        kind: 'local',
+        sound: weapon.id === 'AK-47' ? 'ak47_shot' : 'm4_shot',
+      });
+    } else {
+      this.emitSound({ kind: 'local', sound: 'empty_click' });
     }
 
     try {
@@ -270,7 +338,7 @@ export class AppStateStore {
     }
   }
 
-  stepVisualRecoil(elapsedMs: number, nowMs: number = Date.now()): void {
+  stepVisualRecoil(elapsedMs: number, nowMs: number = this.clock()): void {
     if (this.state.status !== 'success') return;
     if (this.state.recoil.pitchRad === 0 && this.state.recoil.yawRad === 0) return;
 
@@ -294,6 +362,7 @@ export class AppStateStore {
     this.unsubMessage();
     this.unsubDisconnect();
     this.listeners.clear();
+    this.soundListeners.clear();
   }
 
   private getSelfPlayer() {
@@ -301,6 +370,9 @@ export class AppStateStore {
     return this.state.room.players.find((p) => p.id === this.state.playerId) ?? null;
   }
 
+  /**
+   * L-2: Oturum boyu ses tercihleri (audioVolume, audioMuted) oda çıkış/girişinde korunur.
+   */
   private emptyBaseState(): AppState {
     return {
       status: 'empty',
@@ -316,6 +388,10 @@ export class AppStateStore {
       localYawRad: 0,
       localPitchRad: 0,
       recoil: createRecoilState(),
+      fps: 0,
+      pingMs: null,
+      audioVolume: this.state.audioVolume,
+      audioMuted: this.state.audioMuted,
     };
   }
 
@@ -323,6 +399,12 @@ export class AppStateStore {
     if (this.hitMarkerTimer !== null) {
       clearTimeout(this.hitMarkerTimer);
       this.hitMarkerTimer = null;
+    }
+  }
+
+  private emitSound(event: SoundEvent): void {
+    for (const listener of this.soundListeners) {
+      listener(event);
     }
   }
 
@@ -343,6 +425,7 @@ export class AppStateStore {
           localYawRad: self?.yawRad ?? 0,
           localPitchRad: self?.pitchRad ?? 0,
           recoil: createRecoilState(),
+          pingMs: null,
         });
         break;
       }
@@ -353,6 +436,23 @@ export class AppStateStore {
         const justRespawned = prevSelf !== null && !prevSelf.alive && Boolean(nextSelf?.alive);
         const matchJustReset =
           this.state.room?.matchStatus === 'match_end' && msg.room.matchStatus === 'active';
+
+        // Manuel R veya boş şarjör otomatik doldurma başlangıcında doldurma sesi
+        if (
+          prevSelf &&
+          nextSelf &&
+          !prevSelf.reloading &&
+          nextSelf.reloading &&
+          nextSelf.alive &&
+          msg.room.matchStatus === 'active'
+        ) {
+          this.emitSound({ kind: 'local', sound: 'reload' });
+        }
+
+        // Can düşüşünde hasar alma sesi
+        if (prevSelf && nextSelf && prevSelf.alive && nextSelf.health < prevSelf.health) {
+          this.emitSound({ kind: 'local', sound: 'damage_taken' });
+        }
 
         this.setState({
           ...this.state,
@@ -371,6 +471,10 @@ export class AppStateStore {
       case 'hit_confirm': {
         if (this.state.status !== 'success') break;
         this.clearHitMarkerTimer();
+        this.emitSound({
+          kind: 'local',
+          sound: msg.eliminated ? 'kill' : 'hit_marker',
+        });
         this.setState({
           ...this.state,
           hitMarkerActive: true,
@@ -388,12 +492,31 @@ export class AppStateStore {
         }, HIT_MARKER_DURATION_MS);
         break;
       }
+      case 'player_shot': {
+        if (this.state.status !== 'success' || !this.state.pointerLocked) break;
+        const self = this.getSelfPlayer();
+        if (!self || !self.alive || this.state.room?.matchStatus !== 'active') break;
+        if (msg.shooterId === this.state.playerId) break;
+        this.emitSound({
+          kind: 'remote',
+          sound: msg.weapon === 'AK-47' ? 'ak47_shot' : 'm4_shot',
+          origin: msg.origin,
+        });
+        break;
+      }
+      case 'pong': {
+        if (this.state.status !== 'success') break;
+        const rtt = Math.max(0, Math.round(this.clock() - msg.clientTimeMs));
+        if (this.state.pingMs !== rtt) {
+          this.setState({ ...this.state, pingMs: rtt });
+        }
+        break;
+      }
       case 'room_left':
         this.clearHitMarkerTimer();
         this.setState(this.emptyBaseState());
         break;
       case 'error':
-        // Aktif odadayken sunucu hatası gelirse soketi kapatarak sunucu oturumuyla uyumsuzluk (ALREADY_IN_ROOM) önlenir.
         if (this.state.status === 'success') {
           this.transport.disconnect();
         }
@@ -417,6 +540,7 @@ export class AppStateStore {
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
         isLeaving: false,
         pointerLocked: false,
+        scoreboardOpen: false,
         hitMarkerActive: false,
         hitMarkerEliminated: false,
       });

@@ -9,8 +9,10 @@ import {
   type PlayerSnapshot,
   type RecoilState,
   type RoomSnapshot,
+  type Vec3,
   type WeaponId,
 } from '@fps/shared';
+import { FramePacer, MAX_FPS } from './motion.js';
 
 export const RED_TEAM_COLOR = 0xef4444;
 export const BLUE_TEAM_COLOR = 0x3b82f6;
@@ -20,6 +22,7 @@ export interface FirstPersonViewState {
   readonly yawRad: number;
   readonly pitchRad: number;
   readonly recoil: RecoilState;
+  readonly predictedPosition?: Vec3 | null;
 }
 
 /**
@@ -169,7 +172,8 @@ export class ArenaSceneGraph {
       return;
     }
 
-    this.camera.position.set(self.position.x, PLAYER_EYE_HEIGHT, self.position.z);
+    const camPos = view.predictedPosition ?? self.position;
+    this.camera.position.set(camPos.x, PLAYER_EYE_HEIGHT, camPos.z);
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = view.yawRad + view.recoil.yawRad;
     this.camera.rotation.x = clampPitch(view.pitchRad + view.recoil.pitchRad);
@@ -311,31 +315,44 @@ export class ArenaSceneGraph {
 export interface ArenaViewportOptions {
   readonly container: HTMLElement;
   readonly testMode: boolean;
+  readonly reducedMotion?: boolean;
+  readonly maxFps?: number;
   readonly onFrame?: (elapsedMs: number) => void;
+  readonly onFpsChange?: (fps: number) => void;
+  readonly createRenderer?: (antialias: boolean) => THREE.WebGLRenderer | null;
 }
 
 /**
- * Tarayıcı GPU'su üzerinde (WebGL2) 3B arenayı ve 1. şahıs silahı çizer.
- * testMode açıkken sürekli animasyon döngüsü yerine tek kare deterministik çizim yapar.
+ * Tarayıcı GPU'su üzerinde (WebGL2) 3B arenayı ve 1. şahıs silahı en fazla 120 FPS hızda çizer.
+ * testMode veya prefers-reduced-motion açıkken sürekli animasyon döngüsü yerine tek kare deterministik çizim yapar.
  */
 export class ArenaViewport {
   readonly graph: ArenaSceneGraph;
   private readonly renderer: THREE.WebGLRenderer | null;
+  private readonly pacer: FramePacer;
+  private readonly staticMode: boolean;
   private rafId: number | null = null;
-  private lastFrameMs = 0;
   private readonly handleResizeBound: () => void;
 
   constructor(private readonly options: ArenaViewportOptions) {
     const width = Math.max(options.container.clientWidth || window.innerWidth, 1);
     const height = Math.max(options.container.clientHeight || window.innerHeight, 1);
     this.graph = new ArenaSceneGraph(width / height);
+    this.pacer = new FramePacer(options.maxFps ?? MAX_FPS);
+    this.staticMode = options.testMode || Boolean(options.reducedMotion);
 
     let createdRenderer: THREE.WebGLRenderer | null = null;
     try {
-      createdRenderer = new THREE.WebGLRenderer({ antialias: !options.testMode });
-      createdRenderer.setSize(width, height);
-      createdRenderer.setPixelRatio(options.testMode ? 1 : Math.min(window.devicePixelRatio, 2));
-      options.container.replaceChildren(createdRenderer.domElement);
+      createdRenderer = options.createRenderer
+        ? options.createRenderer(!this.staticMode)
+        : new THREE.WebGLRenderer({ antialias: !this.staticMode });
+      if (createdRenderer) {
+        createdRenderer.setSize(width, height);
+        createdRenderer.setPixelRatio(
+          this.staticMode ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+        );
+        options.container.replaceChildren(createdRenderer.domElement);
+      }
     } catch {
       createdRenderer = null;
     }
@@ -345,7 +362,7 @@ export class ArenaViewport {
     window.addEventListener('resize', this.handleResizeBound);
 
     this.renderOnce();
-    if (!options.testMode && this.renderer) {
+    if (!this.staticMode && this.renderer) {
       this.startLoop();
     }
   }
@@ -354,11 +371,23 @@ export class ArenaViewport {
     return this.renderer?.domElement ?? null;
   }
 
+  isLoopRunning(): boolean {
+    return this.rafId !== null;
+  }
+
   updateFromState(room: RoomSnapshot | null, view: FirstPersonViewState): void {
-    this.graph.syncPlayers(room ? room.players : [], view.localPlayerId);
+    this.syncRenderedFrame(room ? room.players : [], room, view);
+  }
+
+  syncRenderedFrame(
+    renderedPlayers: readonly PlayerSnapshot[],
+    room: RoomSnapshot | null,
+    view: FirstPersonViewState,
+  ): void {
+    this.graph.syncPlayers(renderedPlayers, view.localPlayerId);
     this.graph.syncFirstPersonView(room, view);
-    // H-1: Normal modda WebGL çizimini tek noktadan startLoop rAF döngüsüne bırak; yalnızca testMode veya rAF kapalıyken senkron çiz
-    if (this.options.testMode || this.rafId === null) {
+    // H-1: Normal modda WebGL çizimini tek noktadan startLoop rAF döngüsüne bırak; yalnızca staticMode veya rAF kapalıyken senkron çiz
+    if (this.staticMode || this.rafId === null) {
       this.renderOnce();
     }
   }
@@ -383,12 +412,16 @@ export class ArenaViewport {
   }
 
   private startLoop(): void {
-    this.lastFrameMs = performance.now();
+    this.pacer.reset();
     const tick = (nowMs: number) => {
-      const dt = Math.max(0, Math.min(nowMs - this.lastFrameMs, 100));
-      this.lastFrameMs = nowMs;
-      this.options.onFrame?.(dt);
-      this.renderOnce();
+      const step = this.pacer.tryConsumeFrame(nowMs);
+      if (step.render) {
+        if (step.fpsChanged) {
+          this.options.onFpsChange?.(step.fps);
+        }
+        this.options.onFrame?.(step.dtMs);
+        this.renderOnce();
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);

@@ -520,3 +520,106 @@ describe('AppView tactical FPS HUD & combat states (Spec 0002 AC-7, AC-8)', () =
     expect(root.querySelector('#copy-room-status')?.textContent).toBe('Oda kodu kopyalandı: KEEP01');
   });
 });
+
+describe('AppView 120 FPS telemetry, colored Ping, and audio controls (Spec 0003 AC-1, AC-7, AC-8)', () => {
+  let root: HTMLElement;
+  let transport: MockTransport;
+  let store: AppStateStore;
+  let view: AppView;
+  let nowMs: number;
+
+  beforeEach(() => {
+    document.body.replaceChildren();
+    root = document.createElement('main');
+    document.body.appendChild(root);
+    nowMs = 10_000;
+    transport = new MockTransport();
+    store = new AppStateStore(transport, () => nowMs);
+    view = new AppView(root, store);
+  });
+
+  afterEach(() => {
+    view.dispose();
+    store.dispose();
+  });
+
+  it('renders live FPS counter and green/yellow/red Ping color classes based on RTT thresholds (AC-1)', async () => {
+    await store.createRoom('Telemetri');
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom('FPS120', [makePlayer({ id: 'p-1', nickname: 'Telemetri', team: 'red' })]),
+    });
+
+    const fpsEl = root.querySelector('#hud-fps')!;
+    const pingEl = root.querySelector('#hud-ping')!;
+    expect(fpsEl.textContent).toBe('0 FPS');
+    expect(pingEl.textContent).toBe('Ping: — ms');
+    expect(pingEl.classList.contains('ping-unknown')).toBe(true);
+
+    // FPS update (capped at 120)
+    store.setFps(120);
+    expect(fpsEl.textContent).toBe('120 FPS');
+
+    // < 60 ms -> green (ping-good)
+    nowMs = 10_042;
+    transport.emitMessage({ type: 'pong', clientTimeMs: 10_000 });
+    expect(pingEl.textContent).toBe('Ping: 42 ms');
+    expect(pingEl.classList.contains('ping-good')).toBe(true);
+
+    // 60–120 ms -> yellow (ping-warn)
+    nowMs = 10_095;
+    transport.emitMessage({ type: 'pong', clientTimeMs: 10_000 });
+    expect(pingEl.textContent).toBe('Ping: 95 ms');
+    expect(pingEl.classList.contains('ping-warn')).toBe(true);
+
+    // > 120 ms -> red (ping-bad)
+    nowMs = 10_180;
+    transport.emitMessage({ type: 'pong', clientTimeMs: 10_000 });
+    expect(pingEl.textContent).toBe('Ping: 180 ms');
+    expect(pingEl.classList.contains('ping-bad')).toBe(true);
+  });
+
+  it('renders accessible paused volume slider (label + aria-valuetext), mute button (aria-pressed), and playing audio status (AC-7)', async () => {
+    await store.createRoom('SesTest');
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom('AUD001', [makePlayer({ id: 'p-1', nickname: 'SesTest', team: 'blue' })]),
+    });
+
+    const sliderLabel = root.querySelector<HTMLLabelElement>('label[for="volume-slider"]');
+    const slider = root.querySelector<HTMLInputElement>('#volume-slider')!;
+    const muteBtn = root.querySelector<HTMLButtonElement>('#mute-toggle-btn')!;
+    const audioStatus = root.querySelector('#hud-audio-status')!;
+
+    expect(sliderLabel?.textContent).toBe('Ses Düzeyi');
+    expect(slider.value).toBe('70');
+    expect(slider.getAttribute('aria-valuetext')).toBe('%70');
+    expect(muteBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(audioStatus.textContent).toBe('Ses: %70');
+
+    // Adjust slider to 35%
+    slider.value = '35';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(store.getState().audioVolume).toBeCloseTo(0.35, 5);
+    expect(slider.getAttribute('aria-valuetext')).toBe('%35');
+    expect(audioStatus.textContent).toBe('Ses: %35');
+
+    // Toggle mute via button -> aria-pressed="true", playing audio status shows muted
+    muteBtn.click();
+    expect(store.getState().audioMuted).toBe(true);
+    expect(muteBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(audioStatus.textContent).toBe('Ses: Sessiz (M)');
+    expect(audioStatus.classList.contains('audio-muted')).toBe(true);
+
+    // Enter playing mode -> #hud-audio-status stays visible in HUD while paused overlay hides
+    store.setPointerLocked(true);
+    expect(root.querySelector('#paused-overlay')).toBeNull();
+    expect(root.querySelector('#hud-audio-status')?.textContent).toBe('Ses: Sessiz (M)');
+
+    // Unmute via store (as M shortcut does) -> playing audio status updates immediately
+    store.toggleAudioMuted();
+    expect(root.querySelector('#hud-audio-status')?.textContent).toBe('Ses: %35');
+  });
+});

@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyRecoilShot,
   ARENA_OBSTACLES,
@@ -9,7 +10,7 @@ import {
   type PlayerSnapshot,
   type RoomSnapshot,
 } from '@fps/shared';
-import { ArenaSceneGraph, BLUE_TEAM_COLOR, RED_TEAM_COLOR } from './scene.js';
+import { ArenaSceneGraph, ArenaViewport, BLUE_TEAM_COLOR, RED_TEAM_COLOR } from './scene.js';
 
 function makePlayer(overrides: Partial<PlayerSnapshot> & Pick<PlayerSnapshot, 'id' | 'team'>): PlayerSnapshot {
   return {
@@ -123,6 +124,139 @@ describe('ArenaSceneGraph (3D arena, first-person camera, weapon viewmodel / AC-
     });
     expect(graph.getActiveWeaponViewmodel()).toBe('M4');
 
+    // Predicted local position overrides raw snapshot position for smooth 120 FPS camera (Spec 0003 AC-2)
+    graph.syncFirstPersonView(room, {
+      localPlayerId: 'p-red',
+      yawRad: DEFAULT_TEAM_YAW.red,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+      predictedPosition: { x: -9.25, y: 0, z: -3.5 },
+    });
+    expect(graph.camera.position.x).toBeCloseTo(-9.25, 5);
+    expect(graph.camera.position.y).toBe(PLAYER_EYE_HEIGHT);
+    expect(graph.camera.position.z).toBeCloseTo(-3.5, 5);
+
     graph.dispose();
+  });
+});
+
+function createFakeRenderer(): {
+  renderer: THREE.WebGLRenderer;
+  renderCount: () => number;
+} {
+  let renders = 0;
+  const canvas = document.createElement('canvas');
+  const fake = {
+    domElement: canvas,
+    setSize: vi.fn(),
+    setPixelRatio: vi.fn(),
+    render: vi.fn(() => {
+      renders += 1;
+    }),
+    dispose: vi.fn(),
+  } as unknown as THREE.WebGLRenderer;
+
+  return { renderer: fake, renderCount: () => renders };
+}
+
+describe('ArenaViewport (120 FPS cap, testMode, prefers-reduced-motion / Spec 0003 AC-1, AC-3, AC-8)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('disables continuous rAF loop when testMode=true or reducedMotion=true (AC-8)', () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
+    const container1 = document.createElement('div');
+    const fake1 = createFakeRenderer();
+    const vpTest = new ArenaViewport({
+      container: container1,
+      testMode: true,
+      createRenderer: () => fake1.renderer,
+    });
+    expect(vpTest.isLoopRunning()).toBe(false);
+    expect(fake1.renderCount()).toBe(1);
+    expect(rafSpy).not.toHaveBeenCalled();
+    vpTest.dispose();
+
+    const container2 = document.createElement('div');
+    const fake2 = createFakeRenderer();
+    const vpReduced = new ArenaViewport({
+      container: container2,
+      testMode: false,
+      reducedMotion: true,
+      createRenderer: () => fake2.renderer,
+    });
+    expect(vpReduced.isLoopRunning()).toBe(false);
+    expect(fake2.renderCount()).toBe(1);
+    expect(rafSpy).not.toHaveBeenCalled();
+    vpReduced.dispose();
+  });
+
+  it('paces 240 Hz rAF ticks down to <= 120 FPS and reports FPS updates (AC-1)', () => {
+    const raf: { cb: FrameRequestCallback | null } = { cb: null };
+    let nextId = 1;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      raf.cb = cb;
+      return nextId++;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      raf.cb = null;
+    });
+
+    const container = document.createElement('div');
+    const fake = createFakeRenderer();
+    const reportedFps: number[] = [];
+    let onFrameCalls = 0;
+
+    const viewport = new ArenaViewport({
+      container,
+      testMode: false,
+      onFrame: () => {
+        onFrameCalls += 1;
+      },
+      onFpsChange: (fps) => {
+        reportedFps.push(fps);
+      },
+      createRenderer: () => fake.renderer,
+    });
+
+    expect(viewport.isLoopRunning()).toBe(true);
+    const rendersAfterBoot = fake.renderCount();
+
+    // Simulate 1 second of 240 Hz rAF callbacks (4.167 ms step)
+    const stepMs = 1000 / 240;
+    for (let i = 0; i < 240; i++) {
+      const cb = raf.cb;
+      raf.cb = null;
+      cb?.(i * stepMs);
+    }
+
+    const loopRenders = fake.renderCount() - rendersAfterBoot;
+    expect(onFrameCalls).toBe(loopRenders);
+    expect(loopRenders).toBeGreaterThanOrEqual(115);
+    expect(loopRenders).toBeLessThanOrEqual(121);
+    expect(reportedFps.length).toBeGreaterThan(0);
+    for (const fps of reportedFps) {
+      expect(fps).toBeLessThanOrEqual(120);
+    }
+
+    // Interpolated remote player positions apply cleanly via syncRenderedFrame (AC-3)
+    const interpolatedEnemy = makePlayer({
+      id: 'p-blue',
+      team: 'blue',
+      position: { x: 11.5, y: 0, z: -5.2 },
+      yawRad: 0.75,
+    });
+    viewport.syncRenderedFrame([interpolatedEnemy], null, {
+      localPlayerId: 'p-red',
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+    });
+    expect(viewport.graph.getPlayerMesh('p-blue')?.position.x).toBeCloseTo(11.5, 5);
+    expect(viewport.graph.getPlayerMesh('p-blue')?.rotation.y).toBeCloseTo(0.75, 5);
+
+    viewport.dispose();
+    expect(viewport.isLoopRunning()).toBe(false);
   });
 });

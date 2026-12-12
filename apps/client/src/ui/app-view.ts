@@ -1,4 +1,5 @@
 import type { KillFeedEntry, PlayerSnapshot } from '@fps/shared';
+import { classifyPing } from '../motion.js';
 import type { AppState, AppStateStore } from '../state.js';
 
 export interface AppViewOptions {
@@ -7,6 +8,9 @@ export interface AppViewOptions {
 
 interface HudDomRefs {
   readonly hud: HTMLElement;
+  readonly fpsValue: HTMLElement;
+  readonly pingValue: HTMLElement;
+  readonly audioStatusValue: HTMLElement;
   readonly scoreRed: HTMLElement;
   readonly scoreBlue: HTMLElement;
   readonly codeCaption: HTMLElement;
@@ -32,6 +36,9 @@ interface HudDomRefs {
   readonly blueList: HTMLUListElement;
   readonly pausedWrap: HTMLElement;
   readonly pausedHeading: HTMLElement;
+  readonly volumeSlider: HTMLInputElement;
+  readonly volumePercent: HTMLElement;
+  readonly muteToggleBtn: HTMLButtonElement;
   readonly pausedActions: HTMLElement;
   readonly copyStatus: HTMLElement;
   readonly leaveBtn: HTMLButtonElement;
@@ -110,7 +117,11 @@ export class AppView {
       prev.scoreboardOpen === next.scoreboardOpen &&
       prev.hitMarkerActive === next.hitMarkerActive &&
       prev.hitMarkerEliminated === next.hitMarkerEliminated &&
-      prev.recoil.pitchRad === next.recoil.pitchRad
+      prev.recoil.pitchRad === next.recoil.pitchRad &&
+      prev.fps === next.fps &&
+      prev.pingMs === next.pingMs &&
+      prev.audioVolume === next.audioVolume &&
+      prev.audioMuted === next.audioMuted
     );
   }
 
@@ -279,6 +290,26 @@ export class AppView {
     hud.className = 'hud-screen';
     hud.setAttribute('aria-label', 'Oyun HUD');
 
+    // 0) Sol Üst Telemetri Şeridi: FPS + Renkli Ping (ms) + Ses Durumu
+    const telemetry = document.createElement('div');
+    telemetry.className = 'hud-telemetry';
+    telemetry.setAttribute('aria-label', 'Performans ve Ses Göstergesi');
+
+    const fpsValue = document.createElement('span');
+    fpsValue.id = 'hud-fps';
+    fpsValue.className = 'telemetry-pill';
+
+    const pingValue = document.createElement('span');
+    pingValue.id = 'hud-ping';
+    pingValue.className = 'telemetry-pill ping-unknown';
+
+    const audioStatusValue = document.createElement('span');
+    audioStatusValue.id = 'hud-audio-status';
+    audioStatusValue.className = 'telemetry-pill';
+
+    telemetry.append(fpsValue, pingValue, audioStatusValue);
+    hud.appendChild(telemetry);
+
     // 1) Üst Merkez Skor Tabelası + Oda Kodu
     const scorebar = document.createElement('header');
     scorebar.className = 'hud-scorebar';
@@ -422,7 +453,44 @@ export class AppView {
     const controls = document.createElement('div');
     controls.className = 'controls-strip';
     controls.textContent =
-      'WASD: Hareket · Fare: Nişan · Sol Tık: Ateş · R: Doldur · Tab: Skor · Esc: Duraklat';
+      'WASD: Hareket · Fare: Nişan · Sol Tık: Ateş · R: Doldur · M: Ses · Tab: Skor · Esc: Duraklat';
+
+    // AC-7: Erişilebilir ses düzeyi kaydırıcısı (label + aria-valuetext) ve sessize alma düğmesi (aria-pressed)
+    const audioControls = document.createElement('div');
+    audioControls.className = 'audio-controls';
+
+    const sliderRow = document.createElement('div');
+    sliderRow.className = 'audio-slider-row';
+    const volumeLabel = document.createElement('label');
+    volumeLabel.htmlFor = 'volume-slider';
+    volumeLabel.textContent = 'Ses Düzeyi';
+    const volumePercent = document.createElement('span');
+    volumePercent.id = 'volume-value-label';
+    sliderRow.append(volumeLabel, volumePercent);
+
+    const volumeSlider = document.createElement('input');
+    volumeSlider.id = 'volume-slider';
+    volumeSlider.type = 'range';
+    volumeSlider.min = '0';
+    volumeSlider.max = '100';
+    volumeSlider.step = '1';
+    volumeSlider.addEventListener('input', () => {
+      const pct = Number(volumeSlider.value);
+      if (Number.isFinite(pct)) {
+        this.store.setAudioVolume(pct / 100);
+      }
+    });
+
+    const muteToggleBtn = document.createElement('button');
+    muteToggleBtn.type = 'button';
+    muteToggleBtn.id = 'mute-toggle-btn';
+    muteToggleBtn.className = 'secondary';
+    muteToggleBtn.addEventListener('click', () => {
+      this.store.toggleAudioMuted();
+    });
+
+    audioControls.append(sliderRow, volumeSlider, muteToggleBtn);
+
     const pausedActions = document.createElement('div');
     pausedActions.className = 'actions-row';
     pausedActions.style.justifyContent = 'center';
@@ -465,7 +533,7 @@ export class AppView {
     });
 
     pausedActions.append(playBtn, copyBtn);
-    pausedPanel.append(pausedHeading, controls, pausedActions, copyStatus);
+    pausedPanel.append(pausedHeading, controls, audioControls, pausedActions, copyStatus);
     pausedWrap.appendChild(pausedPanel);
 
     // 8) Ölüm katmanı (eliminated)
@@ -536,6 +604,9 @@ export class AppView {
 
     return {
       hud,
+      fpsValue,
+      pingValue,
+      audioStatusValue,
       scoreRed,
       scoreBlue,
       codeCaption,
@@ -561,6 +632,9 @@ export class AppView {
       blueList,
       pausedWrap,
       pausedHeading,
+      volumeSlider,
+      volumePercent,
+      muteToggleBtn,
       pausedActions,
       copyStatus,
       leaveBtn,
@@ -590,6 +664,31 @@ export class AppView {
     const isEliminated = Boolean(selfPlayer && !selfPlayer.alive && !isMatchEnd);
     const isPaused =
       state.status === 'success' && !state.pointerLocked && !isEliminated && !isMatchEnd;
+
+    // 0) Telemetri: FPS + Renkli Ping (ms) + Ses Durumu
+    dom.fpsValue.textContent = `${state.fps} FPS`;
+    if (state.pingMs === null) {
+      dom.pingValue.textContent = 'Ping: — ms';
+      dom.pingValue.className = 'telemetry-pill ping-unknown';
+    } else {
+      const quality = classifyPing(state.pingMs);
+      dom.pingValue.textContent = `Ping: ${state.pingMs} ms`;
+      dom.pingValue.className = `telemetry-pill ping-${quality}`;
+    }
+
+    const volPct = Math.round(state.audioVolume * 100);
+    const isEffectivelyMuted = state.audioMuted || volPct <= 0;
+    dom.audioStatusValue.textContent = isEffectivelyMuted ? 'Ses: Sessiz (M)' : `Ses: %${volPct}`;
+    dom.audioStatusValue.className = isEffectivelyMuted
+      ? 'telemetry-pill audio-muted'
+      : 'telemetry-pill';
+
+    // Paused ses denetimleri (AC-7)
+    dom.volumeSlider.value = String(volPct);
+    dom.volumeSlider.setAttribute('aria-valuetext', `%${volPct}`);
+    dom.volumePercent.textContent = `%${volPct}`;
+    dom.muteToggleBtn.setAttribute('aria-pressed', state.audioMuted ? 'true' : 'false');
+    dom.muteToggleBtn.textContent = state.audioMuted ? 'Sesi Aç (M)' : 'Sesi Kapat (M)';
 
     // 1) Skor & Oda Kodu
     dom.scoreRed.textContent = String(room?.scores.red ?? 0);
@@ -684,7 +783,7 @@ export class AppView {
       } else {
         this.syncChildPresence(dom.hud, dom.pausedWrap, false);
         dom.leaveBtn.style.position = 'absolute';
-        dom.leaveBtn.style.top = '0.85rem';
+        dom.leaveBtn.style.top = '3.35rem';
         dom.leaveBtn.style.left = '1rem';
         dom.leaveBtn.style.pointerEvents = 'auto';
         dom.hud.appendChild(dom.leaveBtn);
