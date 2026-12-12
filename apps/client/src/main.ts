@@ -79,10 +79,34 @@ const handleMouseMove = (event: MouseEvent) => {
   store.updateLocalLook(deltaYaw, deltaPitch);
 };
 
+const flushInputIfChanged = (forceWhenMoving: boolean) => {
+  const state = store.getState();
+  if (state.status !== 'success' || !state.pointerLocked) return;
+
+  const fwd = (pressedKeys.has('KeyW') ? 1 : 0) - (pressedKeys.has('KeyS') ? 1 : 0);
+  const right = (pressedKeys.has('KeyD') ? 1 : 0) - (pressedKeys.has('KeyA') ? 1 : 0);
+
+  if (
+    (forceWhenMoving && (fwd !== 0 || right !== 0)) ||
+    fwd !== lastSentForward ||
+    right !== lastSentRight ||
+    state.localYawRad !== lastSentYaw ||
+    state.localPitchRad !== lastSentPitch
+  ) {
+    lastSentForward = fwd;
+    lastSentRight = right;
+    lastSentYaw = state.localYawRad;
+    lastSentPitch = state.localPitchRad;
+    store.sendInput(fwd, right);
+  }
+};
+
 const handleMouseDown = (event: MouseEvent) => {
   if (event.button !== 0) return;
   if (!store.getState().pointerLocked) return;
   isMouseDown = true;
+  // M-2: Ani nişan (flick) atışlarında son nişan açısını ateşten önce sunucuya ilet
+  flushInputIfChanged(false);
   store.shoot();
 };
 
@@ -132,23 +156,7 @@ const inputTimer = window.setInterval(() => {
   const state = store.getState();
   if (state.status !== 'success' || !state.pointerLocked) return;
 
-  const fwd = (pressedKeys.has('KeyW') ? 1 : 0) - (pressedKeys.has('KeyS') ? 1 : 0);
-  const right = (pressedKeys.has('KeyD') ? 1 : 0) - (pressedKeys.has('KeyA') ? 1 : 0);
-
-  if (
-    fwd !== 0 ||
-    right !== 0 ||
-    fwd !== lastSentForward ||
-    right !== lastSentRight ||
-    state.localYawRad !== lastSentYaw ||
-    state.localPitchRad !== lastSentPitch
-  ) {
-    lastSentForward = fwd;
-    lastSentRight = right;
-    lastSentYaw = state.localYawRad;
-    lastSentPitch = state.localPitchRad;
-    store.sendInput(fwd, right);
-  }
+  flushInputIfChanged(true);
 
   if (isMouseDown) {
     store.shoot();
