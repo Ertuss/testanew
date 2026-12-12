@@ -14,3 +14,5 @@ fix-2 lands here with `Deferred by: auto`). Nothing lands here without that deci
   — Recommendation: <the reviewer's action> — Deferred by: <name, or auto>, <YYYY-MM-DD>, <why>
   A decision deferred at bootstrap (its REPORT) uses Source: bootstrap <YYYY-MM-DD>.
 -->
+
+- **B-1** — `docs/conventions.md` Vitest sürüm notu (`Vitest 3.x` → `Vitest 5.x`) ve `.env.example` dosyası eksik — Source: spec 0001, review round 1 (`docs/conventions.md:17`, `docs/security.md:4`) — Severity: Info — Recommendation: `docs/conventions.md` sürüm bilgisini güncelle ve `.env.example` ekle — Deferred by: auto, 2026-12-12, inceleyici önerisi (hiçbir AC veya çalışma zamanı etkilenmiyor)
