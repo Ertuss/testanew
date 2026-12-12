@@ -553,7 +553,7 @@ describe('AppView 120 FPS telemetry, colored Ping, and audio controls (Spec 0003
 
     const fpsEl = root.querySelector('#hud-fps')!;
     const pingEl = root.querySelector('#hud-ping')!;
-    expect(fpsEl.textContent).toBe('0 FPS');
+    expect(fpsEl.textContent).toBe('— FPS');
     expect(pingEl.textContent).toBe('Ping: — ms');
     expect(pingEl.classList.contains('ping-unknown')).toBe(true);
 

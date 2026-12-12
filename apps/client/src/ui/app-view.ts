@@ -666,7 +666,8 @@ export class AppView {
       state.status === 'success' && !state.pointerLocked && !isEliminated && !isMatchEnd;
 
     // 0) Telemetri: FPS + Renkli Ping (ms) + Ses Durumu
-    dom.fpsValue.textContent = `${state.fps} FPS`;
+    // Ölçüm yokken (ilk 500 ms veya rAF kapalı statik mod) yanıltıcı "0 FPS" yerine "—" göster
+    dom.fpsValue.textContent = state.fps > 0 ? `${state.fps} FPS` : '— FPS';
     if (state.pingMs === null) {
       dom.pingValue.textContent = 'Ping: — ms';
       dom.pingValue.className = 'telemetry-pill ping-unknown';

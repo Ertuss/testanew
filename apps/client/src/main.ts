@@ -174,8 +174,8 @@ const inputTimer = window.setInterval(() => {
   }
 }, Math.round(SERVER_TICK_MS));
 
-// Periyodik RTT Ping ölçümü (testMode ve prefers-reduced-motion altında kapalı)
-const pingTimer = staticOrSilentMode
+// Periyodik RTT Ping ölçümü (yalnızca testMode altında kapalı; ping hareket/animasyon değildir)
+const pingTimer = testMode
   ? null
   : window.setInterval(() => {
       store.sendPing();
@@ -240,7 +240,7 @@ const unsubscribeScene = store.subscribe((state) => {
     prevSelfAlive = Boolean(self?.alive);
     prevMatchStatus = room.matchStatus;
 
-    if (justJoinedRoom && !staticOrSilentMode) {
+    if (justJoinedRoom && !testMode) {
       store.sendPing();
     }
   }
