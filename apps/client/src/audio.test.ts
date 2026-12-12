@@ -245,9 +245,27 @@ describe('AK-47 shot variants (spec 0005 AC-6)', () => {
     expect(engine.pickVariant('ak47_shot')).toBe('ak47_shot_3');
     expect(engine.play('ak47_shot')).toBe(true);
     expect(ctx.played[0]!.buffer?.duration).toBe(1.3);
+    // Art arda aynı varyant yok: kalan tek yüklü varyant seçilir
+    expect(engine.play('ak47_shot')).toBe(true);
+    expect(ctx.played[1]!.buffer?.duration).toBe(1.1);
 
     engine.setMuted(true);
     expect(engine.play('ak47_shot')).toBe(false);
-    expect(ctx.played).toHaveLength(1);
+    expect(ctx.played).toHaveLength(2);
+  });
+
+  it('never plays the same AK-47 variant twice in a row, even with a constant random source', async () => {
+    const ctx = new FakeAudioContext();
+    const engine = new SoundEngine({
+      volume: 1,
+      createContext: () => ctx,
+      fetcher: async (url) => new ArrayBuffer(SIZES[url] ?? 500),
+      random: () => 0,
+    });
+    await engine.unlock();
+    for (let i = 0; i < 12; i += 1) expect(engine.play('ak47_shot')).toBe(true);
+    const seq = ctx.played.map((p) => p.buffer?.duration);
+    for (let i = 1; i < seq.length; i += 1) expect(seq[i]).not.toBe(seq[i - 1]);
+    expect(new Set(seq).size).toBeGreaterThanOrEqual(2);
   });
 });

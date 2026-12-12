@@ -689,3 +689,16 @@ button:disabled {
     transition: none;
   }
 }
+
+/* Spec 0005 AC-10: ?perfScene=1 ölçüm sonucu */
+.perf-result {
+  position: fixed;
+  left: 1rem;
+  top: 1rem;
+  z-index: 20;
+  padding: 0.5rem 0.75rem;
+  background: var(--panel-strong);
+  border: 1px solid var(--border-bright);
+  font-family: var(--mono);
+  color: var(--text);
+}

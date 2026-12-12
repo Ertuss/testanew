@@ -1,5 +1,6 @@
 import './styles.css';
-import { SERVER_TICK_MS, type RoomSnapshot } from '@fps/shared';
+import { createRecoilState, DEFAULT_TEAM_YAW, SERVER_TICK_MS, type RoomSnapshot } from '@fps/shared';
+import { ASSET_MANIFEST, AssetLibrary, AssetLoadError, createThreeLoaders } from './assets.js';
 import { SoundEngine } from './audio.js';
 import { bindGameControls, type BoundGameControls } from './input.js';
 import {
@@ -9,6 +10,7 @@ import {
   RemotePlayerInterpolator,
   selectRenderFrame,
 } from './motion.js';
+import { createPerfRoom, FpsAverager, PERF_VIEWER_ID } from './perf-scene.js';
 import { ArenaViewport } from './scene.js';
 import { AppStateStore, shouldSendInput, type SentInput } from './state.js';
 import { WebSocketTransport } from './transport.js';
@@ -37,7 +39,13 @@ function resolveWsUrl(): string {
   return `${protocol}//${host}:3001`;
 }
 
+/** Spec 0005 AC-10: `?perfScene=1` — sunucusuz 10 sahte oyunculu ölçüm sahnesi. */
+function isPerfScene(): boolean {
+  return new URLSearchParams(window.location.search).get('perfScene') === '1';
+}
+
 const testMode = isTestMode();
+const perfScene = isPerfScene() && !testMode;
 const reducedMotion = prefersReducedMotion();
 const staticOrSilentMode = testMode || reducedMotion;
 if (testMode) {
@@ -76,6 +84,10 @@ const viewport = new ArenaViewport({
     store.setFps(fps);
   },
   onFrame: (elapsedMs) => {
+    if (perfScene) {
+      stepPerfScene(elapsedMs);
+      return;
+    }
     store.stepVisualRecoil(elapsedMs);
     const state = store.getState();
     if (state.status !== 'success' || !state.room || !state.playerId) return;
@@ -125,6 +137,58 @@ const viewport = new ArenaViewport({
     });
   },
 });
+
+// Spec 0005: gerçek asset'ler testMode dışında bir kez yüklenir; testMode ilkel görünümle kalır (idle)
+if (!testMode) {
+  const assetLibrary = new AssetLibrary(ASSET_MANIFEST, createThreeLoaders());
+  const loadAssets = () => {
+    store.setAssetStatus({ phase: 'loading', progress: assetLibrary.getProgress() });
+    assetLibrary
+      .load((percent) => store.setAssetStatus({ phase: 'loading', progress: percent }))
+      .then(
+        (bundle) => {
+          viewport.applyAssets(bundle);
+          store.setAssetStatus({ phase: 'ready' });
+        },
+        (err: unknown) => {
+          const label = err instanceof AssetLoadError ? err.label : 'oyun dosyaları';
+          store.setAssetStatus({ phase: 'error', failedAsset: label });
+        },
+      );
+  };
+  store.setAssetRetryHandler(loadAssets);
+  loadAssets();
+}
+
+// Spec 0005 AC-10: ölçüm sahnesi — asset'ler hazır olunca 1 s ısınma + 10 s ortalama FPS
+let perfTimeSec = 0;
+const perfAverager = new FpsAverager();
+const perfOutput = document.createElement('output');
+perfOutput.id = 'perf-result';
+perfOutput.className = 'perf-result';
+perfOutput.setAttribute('aria-live', 'polite');
+function stepPerfScene(elapsedMs: number): void {
+  if (store.getState().assetStatus.phase !== 'ready') return;
+  perfTimeSec += elapsedMs / 1000;
+  const room = createPerfRoom(perfTimeSec);
+  viewport.syncRenderedFrame(room.players, room, {
+    localPlayerId: PERF_VIEWER_ID,
+    yawRad: DEFAULT_TEAM_YAW.red,
+    pitchRad: -0.08,
+    recoil: createRecoilState(),
+  });
+  if (perfAverager.getResult()) return;
+  perfOutput.textContent = `Ölçülüyor… ${Math.floor(perfTimeSec)} s`;
+  const result = perfAverager.addFrame(elapsedMs);
+  if (result) {
+    perfOutput.textContent = `perfScene: 10 oyuncu, ${result.frames} kare / ${(result.measuredMs / 1000).toFixed(1)} s → ortalama ${result.averageFps} FPS`;
+    console.info(`[perfScene] averageFps=${result.averageFps} frames=${result.frames} ms=${result.measuredMs}`);
+  }
+}
+if (perfScene) {
+  appRoot.hidden = true;
+  document.body.appendChild(perfOutput);
+}
 
 const requestPointerLock = () => {
   unlockAudio();

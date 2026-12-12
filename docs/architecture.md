@@ -17,10 +17,13 @@ Bu sistem, internete erişimi olan herkesin tarayıcı üzerinden oynayabildiği
 - `apps/server` içinde oyun simülasyon çekirdeği (`apps/server/src/sim`) ile WebSocket katmanı (`apps/server/src/net`) ayrıdır; simülasyon doğrudan soket nesnesiyle konuşmaz, tipli komut/olay arayüzüyle çağrılır.
 - `apps/client` içinde lobi/HUD arayüzü, Three.js sahne katmanına doğrudan erişmez; tek yönlü istemci durum/olay katmanı üzerinden haberleşir.
 - İstemci ağ bağlantısı tek bir `Transport` arayüzü arkasındadır.
+- **Asset yükleme katmanı (spec 0005):** gerçek görsel asset'ler (`apps/client/public/assets/` altında modeller, dokular, HDRI) `apps/client/src/assets.ts` manifestinde listelenir ve `AssetLibrary` ile oturumda bir kez yüklenir (ilerleme, hata → yüklenemeyen asset adı, yeniden deneme). Durum `AppStateStore.assetStatus` ile UI'a akar (UI `three` import etmez); hazır paket `ArenaViewport.applyAssets` ile sahneye bir kez uygulanır. `testMode` yükleme başlatmaz ve ilkel görünümle kalır. Sesler `audio.ts` `AUDIO_FILES` içindedir.
+- **Asset lisans kuralı:** `public/assets` altındaki her dosya oyun tarafından kullanılır (manifest ∪ `AUDIO_FILES`) ve `public/assets/LICENSE.md` ya da `public/assets/audio/LICENSE.txt` içinde kaynak URL, yazar ve CC0 ile listelenir; toplam `≤ 80 MB`. `apps/client/src/asset-files.test.ts` bunu denetler.
 
 ## Forbidden dependencies (make them testable)
 1. `packages/shared`, ne `apps/client` (DOM, `window`, `three`) ne de `apps/server` (`ws`, Node ağ/dosya API'leri) modüllerine bağımlı olamaz — tamamen saf TypeScript'tir.
 2. `apps/client` ve `apps/server` birbirinden doğrudan hiçbir dosya veya tip import edemez; tüm ortak kod `packages/shared` üzerinden paylaşılır.
+   - Not (spec 0005): `apps/client` üretim kodu `node:*` import edemez; yalnızca Node'da çalışan istemci testleri (`apps/client/src/**/*.test.ts`) asset dosyalarını doğrulamak için `node:fs`, `node:path`, `node:url` kullanabilir (`eslint.config.mjs`).
 3. Sunucu simülasyon çekirdeği (`apps/server/src/sim`), `ws` veya Node HTTP/soket modüllerini doğrudan import edemez.
 4. İstemci HUD/lobi UI katmanı (`apps/client/src/ui`), `three` modülünü veya 3B sahne nesnelerini doğrudan import edemez.
 

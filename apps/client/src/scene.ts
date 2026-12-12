@@ -12,7 +12,10 @@ import {
   type Vec3,
   type WeaponId,
 } from '@fps/shared';
+import type { AssetBundle } from './assets.js';
+import { AvatarRig, TeamMaterials } from './avatar.js';
 import { FramePacer, MAX_FPS } from './motion.js';
+import { applyWorldBoxUvs, createSurfaceMaterial, SURFACE_SPECS, surfaceKindForBox, type SurfaceKind } from './surfaces.js';
 
 export const RED_TEAM_COLOR = 0xef4444;
 export const BLUE_TEAM_COLOR = 0x3b82f6;
@@ -28,6 +31,25 @@ export interface FirstPersonViewState {
 
 export const COVER_COLOR = 0x475569;
 export const CRATE_COLOR = 0x8b5a2b;
+
+/** Spec 0005 AC-5: gökyüzü tonunda hafif sis (HDRI ufkuna yakın). */
+export const ASSET_FOG_COLOR = 0xc5d2df;
+export const ASSET_FOG_NEAR = 40;
+export const ASSET_FOG_FAR = 90;
+export const SHADOW_MAP_SIZE = 2048;
+/** Doğma bölgesi metal levhalarının takım tonu. */
+const SPAWN_PLATE_TINT: Readonly<Record<string, number>> = Object.freeze({
+  'spawn-zone-red': 0xd28a8a,
+  'spawn-zone-blue': 0x8aa2d2,
+});
+/** 1. şahıs GLB silah yerleşimi (weapon-rig içinde, metre). */
+const VIEWMODEL_GLB_OFFSET: readonly [number, number, number] = [0, -0.02, -0.1];
+
+interface StaticBox {
+  readonly mesh: THREE.Mesh;
+  readonly size: { readonly x: number; readonly y: number; readonly z: number };
+  readonly standable: boolean;
+}
 /**
  * WebGL bağlamı gerektirmeyen saf Three.js 3B arena sahne grafiği.
  * Ortak ARENA_OBSTACLES geometrisini, 1. şahıs kamerasını ve AK-47/M4 silah modelini yönetir.
@@ -37,6 +59,14 @@ export class ArenaSceneGraph {
   readonly camera: THREE.PerspectiveCamera;
   private readonly staticDisposables: Array<{ dispose(): void }> = [];
   private readonly playerGroups = new Map<string, THREE.Group>();
+  private readonly avatarRigs = new Map<string, AvatarRig>();
+  private readonly staticBoxes: StaticBox[] = [];
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly sun: THREE.DirectionalLight;
+  private assets: AssetBundle | null = null;
+  private teamMaterials: TeamMaterials | null = null;
+  private lastPlayers: readonly PlayerSnapshot[] = [];
+  private lastLocalPlayerId: string | null = null;
   private readonly weaponRig: THREE.Group;
   private readonly akModel: THREE.Group;
   private readonly m4Model: THREE.Group;
@@ -52,10 +82,10 @@ export class ArenaSceneGraph {
     this.setLobbyCamera();
     this.scene.add(this.camera);
 
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85);
-    const sun = new THREE.DirectionalLight(0xfffbeb, 1.1);
-    sun.position.set(14, 24, 12);
-    this.scene.add(hemi, sun);
+    this.hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85);
+    this.sun = new THREE.DirectionalLight(0xfffbeb, 1.1);
+    this.sun.position.set(14, 24, 12);
+    this.scene.add(this.hemi, this.sun);
 
     const width = ARENA_HALF_WIDTH * 2;
     const depth = ARENA_HALF_DEPTH * 2;
@@ -100,6 +130,7 @@ export class ArenaSceneGraph {
         [box.size.x, box.size.y, box.size.z],
         [box.center.x, box.center.y, box.center.z],
         box.standable ? CRATE_COLOR : COVER_COLOR,
+        Boolean(box.standable),
       );
     }
 
@@ -117,8 +148,33 @@ export class ArenaSceneGraph {
     this.camera.add(this.weaponRig);
   }
 
-  syncPlayers(players: readonly PlayerSnapshot[], localPlayerId: string | null = null): void {
+  /**
+   * Oyuncu gruplarını eşitler. Asset'ler yüklüyse SWAT rig'leri kullanılır (`dtSec` hız takibi için);
+   * yoksa (testMode) ilkel kapsül görünümü aynen korunur.
+   */
+  syncPlayers(players: readonly PlayerSnapshot[], localPlayerId: string | null = null, dtSec = 0): void {
+    this.lastPlayers = players;
+    this.lastLocalPlayerId = localPlayerId;
     const activeIds = new Set<string>();
+
+    if (this.assets && this.teamMaterials) {
+      const template = this.assets.model('character');
+      for (const player of players) {
+        activeIds.add(player.id);
+        let rig = this.avatarRigs.get(player.id);
+        if (!rig) {
+          rig = new AvatarRig(player.id, template, this.teamMaterials);
+          this.avatarRigs.set(player.id, rig);
+          this.playerGroups.set(player.id, rig.root);
+          this.scene.add(rig.root);
+        }
+        rig.sync(player, dtSec);
+        // Asset modunda ölü oyuncu ölüm animasyonu için görünür kalır; yerel oyuncunun gövdesi gizli
+        rig.root.visible = player.id !== localPlayerId;
+      }
+      this.removeInactivePlayers(activeIds);
+      return;
+    }
 
     for (const player of players) {
       activeIds.add(player.id);
@@ -142,13 +198,86 @@ export class ArenaSceneGraph {
       group.visible = player.alive && player.id !== localPlayerId;
     }
 
-    for (const [id, group] of this.playerGroups.entries()) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(group);
-        this.disposeObject3D(group);
-        this.playerGroups.delete(id);
+    this.removeInactivePlayers(activeIds);
+  }
+
+  /** Avatar karışımlarını ilerletir; statik modda `0` ile (poz uygulanır, zaman ilerlemez). */
+  advanceAnimations(dtSec: number): void {
+    for (const rig of this.avatarRigs.values()) rig.advance(dtSec);
+  }
+
+  hasAssets(): boolean {
+    return this.assets !== null;
+  }
+
+  getAvatarRig(playerId: string): AvatarRig | undefined {
+    return this.avatarRigs.get(playerId);
+  }
+
+  /**
+   * Spec 0005: yüklenen asset'leri sahneye bir kez uygular — doku kaplı harita, HDRI gökyüzü ve çevre
+   * ışığı, gölgeli güneş, gökyüzü tonunda sis, GLB silahlar ve SWAT avatarları. Yerleşim ve çarpışma
+   * kutuları değişmez (aynı ad, konum ve boyut).
+   */
+  applyAssets(bundle: AssetBundle): void {
+    if (this.assets) return;
+    this.assets = bundle;
+
+    // Harita yüzeyleri
+    const materialCache = new Map<string, THREE.MeshStandardMaterial>();
+    for (const box of this.staticBoxes) {
+      const kind: SurfaceKind | null = surfaceKindForBox(box.mesh.name, box.standable);
+      box.mesh.receiveShadow = true;
+      box.mesh.castShadow = kind !== 'ground' && kind !== 'plate';
+      if (!kind) continue;
+      applyWorldBoxUvs(box.mesh.geometry, box.size, SURFACE_SPECS[kind].metersPerTile);
+      const tint = SPAWN_PLATE_TINT[box.mesh.name] ?? 0xffffff;
+      const key = `${kind}:${tint}`;
+      let material = materialCache.get(key);
+      if (!material) {
+        material = createSurfaceMaterial(bundle, kind, tint);
+        materialCache.set(key, material);
+        this.staticDisposables.push(material);
       }
+      (box.mesh.material as THREE.Material).dispose();
+      box.mesh.material = material;
     }
+
+    // Gökyüzü, çevre ışığı ve sis
+    const sky = bundle.texture('sky');
+    this.scene.background = sky;
+    this.scene.environment = sky;
+    this.scene.environmentIntensity = 0.85;
+    this.scene.fog = new THREE.Fog(ASSET_FOG_COLOR, ASSET_FOG_NEAR, ASSET_FOG_FAR);
+
+    // Işık ve gölge: yalnızca güneş gölge atar; gölge kamerası 36 × 20 m arenayı kapsar
+    this.hemi.intensity = 0.35;
+    this.sun.intensity = 2.6;
+    this.sun.color.setHex(0xfff1dc);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+    const cam = this.sun.shadow.camera;
+    cam.left = -(ARENA_HALF_WIDTH + 6);
+    cam.right = ARENA_HALF_WIDTH + 6;
+    cam.top = ARENA_HALF_WIDTH + 6;
+    cam.bottom = -(ARENA_HALF_WIDTH + 6);
+    cam.near = 1;
+    cam.far = 80;
+    cam.updateProjectionMatrix();
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
+
+    // Birinci şahıs GLB silahlar: ilkel parçalar GLB modelle değiştirilir; grup adları aynı kalır
+    this.replaceViewmodel(this.akModel, bundle.model('weapon:AK-47').scene);
+    this.replaceViewmodel(this.m4Model, bundle.model('weapon:M4').scene);
+
+    // Avatarlar: var olan ilkel oyuncu grupları SWAT rig'leriyle yeniden kurulur
+    this.teamMaterials = new TeamMaterials(bundle.model('character').scene);
+    const players = this.lastPlayers;
+    const localId = this.lastLocalPlayerId;
+    this.removeInactivePlayers(new Set());
+    this.syncPlayers(players, localId, 0);
+    this.advanceAnimations(0);
   }
 
   syncFirstPersonView(room: RoomSnapshot | null, view: FirstPersonViewState): void {
@@ -209,6 +338,8 @@ export class ArenaSceneGraph {
 
   dispose(): void {
     this.syncPlayers([]);
+    this.teamMaterials?.dispose();
+    this.teamMaterials = null;
     for (const resource of this.staticDisposables) {
       resource.dispose();
     }
@@ -218,6 +349,35 @@ export class ArenaSceneGraph {
   private setLobbyCamera(): void {
     this.camera.position.set(0, 15, 20);
     this.camera.lookAt(0, 0, 0);
+  }
+
+  private removeInactivePlayers(activeIds: ReadonlySet<string>): void {
+    for (const [id, group] of this.playerGroups.entries()) {
+      if (activeIds.has(id)) continue;
+      this.scene.remove(group);
+      const rig = this.avatarRigs.get(id);
+      if (rig) {
+        // Paylaşılan geometri/doku/malzeme AssetLibrary'nindir: genel disposeObject3D kullanılmaz
+        rig.dispose();
+        this.avatarRigs.delete(id);
+      } else {
+        this.disposeObject3D(group);
+      }
+      this.playerGroups.delete(id);
+    }
+  }
+
+  private replaceViewmodel(holder: THREE.Group, model: THREE.Object3D): void {
+    holder.clear();
+    const instance = model.clone(true);
+    instance.position.set(VIEWMODEL_GLB_OFFSET[0], VIEWMODEL_GLB_OFFSET[1], VIEWMODEL_GLB_OFFSET[2]);
+    instance.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+      }
+    });
+    holder.add(instance);
   }
 
   private createPlayerAvatar(playerId: string, teamColor: number): THREE.Group {
@@ -293,6 +453,7 @@ export class ArenaSceneGraph {
     size: readonly [number, number, number],
     pos: readonly [number, number, number],
     color: number,
+    standable = false,
   ): void {
     const geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
     const material = new THREE.MeshStandardMaterial({ color });
@@ -301,6 +462,7 @@ export class ArenaSceneGraph {
     mesh.position.set(pos[0], pos[1], pos[2]);
     this.scene.add(mesh);
     this.staticDisposables.push(geometry, material);
+    this.staticBoxes.push({ mesh, size: { x: size[0], y: size[1], z: size[2] }, standable });
   }
 
   private disposeObject3D(obj: THREE.Object3D): void {
@@ -337,6 +499,8 @@ export class ArenaViewport {
   private readonly pacer: FramePacer;
   private readonly staticMode: boolean;
   private rafId: number | null = null;
+  /** Son çizilen karenin henüz avatar karışımına uygulanmamış süresi (s); bir kez tüketilir. */
+  private pendingDtSec = 0;
   private readonly handleResizeBound: () => void;
 
   constructor(private readonly options: ArenaViewportOptions) {
@@ -385,12 +549,33 @@ export class ArenaViewport {
     room: RoomSnapshot | null,
     view: FirstPersonViewState,
   ): void {
-    this.graph.syncPlayers(renderedPlayers, view.localPlayerId);
+    // Kare süresi bir kez tüketilir: aynı karede birden fazla senkronizasyon animasyonu hızlandırmaz.
+    // Statik modda (testMode / reduced-motion) 0: poz uygulanır, zaman ilerlemez.
+    const dtSec = this.staticMode ? 0 : this.pendingDtSec;
+    this.pendingDtSec = 0;
+    this.graph.syncPlayers(renderedPlayers, view.localPlayerId, dtSec);
+    this.graph.advanceAnimations(dtSec);
     this.graph.syncFirstPersonView(room, view);
     // H-1: Normal modda WebGL çizimini tek noktadan startLoop rAF döngüsüne bırak; yalnızca staticMode veya rAF kapalıyken senkron çiz
     if (this.staticMode || this.rafId === null) {
       this.renderOnce();
     }
+  }
+
+  /** Spec 0005: asset'leri sahneye uygular ve gölge / ton eşleme ayarlarını açar. */
+  applyAssets(bundle: AssetBundle): void {
+    this.graph.applyAssets(bundle);
+    const renderer = this.renderer;
+    if (renderer) {
+      // Sahte (test) renderer'da shadowMap yoktur: yalnızca varsa ayarlanır
+      if (renderer.shadowMap) {
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      }
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1;
+    }
+    this.renderOnce();
   }
 
   renderOnce(): void {
@@ -420,6 +605,7 @@ export class ArenaViewport {
         if (step.fpsChanged) {
           this.options.onFpsChange?.(step.fps);
         }
+        this.pendingDtSec = Math.min(0.1, step.dtMs / 1000);
         this.options.onFrame?.(step.dtMs);
         this.renderOnce();
       }

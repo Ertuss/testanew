@@ -10,9 +10,15 @@ import {
   type PlayerSnapshot,
   type RoomSnapshot,
 } from '@fps/shared';
+import { AVATAR_TEAM_TINT } from './avatar.js';
+import { surfaceTextureId } from './assets.js';
+import { SURFACE_SPECS } from './surfaces.js';
+import { createFakeAssetBundle } from './test-support/fake-asset-bundle.js';
 import {
   ArenaSceneGraph,
   ArenaViewport,
+  ASSET_FOG_FAR,
+  ASSET_FOG_NEAR,
   BLUE_TEAM_COLOR,
   COVER_COLOR,
   CRATE_COLOR,
@@ -161,6 +167,7 @@ function createFakeRenderer(): {
       renders += 1;
     }),
     dispose: vi.fn(),
+    shadowMap: { enabled: false, type: THREE.PCFShadowMap },
   } as unknown as THREE.WebGLRenderer;
 
   return { renderer: fake, renderCount: () => renders };
@@ -310,6 +317,205 @@ describe('ArenaViewport (120 FPS cap, testMode, prefers-reduced-motion / Spec 00
     // Uzak oyuncu işaretçisi gerçek yükseklikte çizilir
     graph.syncPlayers([makePlayer({ id: 'p-blue', team: 'blue', position: { x: 10, y: 0.7, z: -6 } })], 'p-red');
     expect(graph.getPlayerMesh('p-blue')?.position.y).toBeCloseTo(0.7, 6);
+    graph.dispose();
+  });
+});
+
+function makeRoom(players: readonly PlayerSnapshot[]): RoomSnapshot {
+  return {
+    roomCode: 'AST123',
+    maxPlayers: 10,
+    players,
+    scores: { red: 0, blue: 0 },
+    scoreLimit: 30,
+    matchStatus: 'active',
+    winnerTeam: null,
+    matchResetAtMs: null,
+    serverTimeMs: 1000,
+    killFeed: [],
+  };
+}
+
+function bodyMaterial(group: THREE.Object3D): THREE.MeshStandardMaterial {
+  return (group.getObjectByName('Swat_Mesh') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+}
+
+describe('ArenaSceneGraph with real assets (spec 0005 AC-1, AC-3, AC-4, AC-5)', () => {
+  it('textures the same layout: every box keeps its position and size and gets its theme D PBR surface', () => {
+    const graph = new ArenaSceneGraph();
+    const bundle = createFakeAssetBundle();
+    const before = new Map(
+      ['arena-floor', 'arena-wall-north', 'spawn-zone-red', ...ARENA_OBSTACLES.map((b) => b.id)].map((name) => {
+        const mesh = graph.scene.getObjectByName(name) as THREE.Mesh;
+        return [name, { pos: mesh.position.clone(), params: { ...(mesh.geometry as THREE.BoxGeometry).parameters } }];
+      }),
+    );
+    graph.applyAssets(bundle);
+    expect(graph.hasAssets()).toBe(true);
+
+    for (const [name, prev] of before) {
+      const mesh = graph.scene.getObjectByName(name) as THREE.Mesh;
+      expect(mesh.position.equals(prev.pos)).toBe(true);
+      expect((mesh.geometry as THREE.BoxGeometry).parameters).toEqual(prev.params);
+    }
+    for (const box of ARENA_OBSTACLES) {
+      const mesh = graph.scene.getObjectByName(box.id) as THREE.Mesh;
+      expect(mesh.position.x).toBe(box.center.x);
+      expect(mesh.position.z).toBe(box.center.z);
+      const kind = box.standable ? 'crate' : 'cover';
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      expect(material.map).toBe(bundle.texture(surfaceTextureId(SURFACE_SPECS[kind].slug, 'diff')));
+      expect(material.normalMap).not.toBeNull();
+      expect(mesh.castShadow).toBe(true);
+      expect(mesh.receiveShadow).toBe(true);
+    }
+    const floor = graph.scene.getObjectByName('arena-floor') as THREE.Mesh;
+    expect((floor.material as THREE.MeshStandardMaterial).map).toBe(
+      bundle.texture(surfaceTextureId('gravel_concrete_03', 'diff')),
+    );
+    expect(floor.receiveShadow).toBe(true);
+    const wall = graph.scene.getObjectByName('arena-wall-west') as THREE.Mesh;
+    expect((wall.material as THREE.MeshStandardMaterial).map).toBe(
+      bundle.texture(surfaceTextureId('concrete_block_wall', 'diff')),
+    );
+    graph.dispose();
+  });
+
+  it('uses the HDRI as background and environment, a shadow-casting sun covering the arena and sky-tone fog', () => {
+    const graph = new ArenaSceneGraph();
+    const bundle = createFakeAssetBundle();
+    graph.applyAssets(bundle);
+    expect(graph.scene.background).toBe(bundle.texture('sky'));
+    expect(graph.scene.environment).toBe(bundle.texture('sky'));
+    const fog = graph.scene.fog as THREE.Fog;
+    expect(fog.near).toBe(ASSET_FOG_NEAR);
+    expect(fog.far).toBe(ASSET_FOG_FAR);
+    expect(ASSET_FOG_NEAR).toBeGreaterThanOrEqual(40);
+    expect(ASSET_FOG_FAR).toBeLessThanOrEqual(90);
+
+    const suns: THREE.DirectionalLight[] = [];
+    graph.scene.traverse((o) => {
+      if (o instanceof THREE.DirectionalLight) suns.push(o);
+    });
+    expect(suns).toHaveLength(1);
+    const cam = suns[0]!.shadow.camera;
+    expect(suns[0]!.castShadow).toBe(true);
+    expect(cam.left).toBeLessThanOrEqual(-18);
+    expect(cam.right).toBeGreaterThanOrEqual(18);
+    expect(cam.bottom).toBeLessThanOrEqual(-10);
+    expect(cam.top).toBeGreaterThanOrEqual(10);
+    graph.dispose();
+  });
+
+  it('rebuilds players as ~1.8 m SWAT avatars with clearly different team tints, hides only the local body and keeps the dead visible', () => {
+    const graph = new ArenaSceneGraph();
+    const red = makePlayer({ id: 'p-red', team: 'red', position: { x: -10, y: 0, z: 0 } });
+    const blue = makePlayer({ id: 'p-blue', team: 'blue', position: { x: 10, y: 0, z: 0 }, yawRad: 0.6 });
+    graph.syncPlayers([red, blue], 'p-red');
+    expect(graph.getPlayerMesh('p-blue')!.getObjectByName('torso')).toBeDefined();
+
+    graph.applyAssets(createFakeAssetBundle());
+    const blueGroup = graph.getPlayerMesh('p-blue')!;
+    expect(blueGroup.getObjectByName('torso')).toBeUndefined();
+    expect(blueGroup.getObjectByName('avatar-model')).toBeDefined();
+    expect(blueGroup.rotation.y).toBeCloseTo(0.6, 6);
+    blueGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(blueGroup);
+    expect(box.max.y - box.min.y).toBeCloseTo(1.8, 1);
+    expect(graph.getPlayerMesh('p-red')!.visible).toBe(false);
+    expect(blueGroup.visible).toBe(true);
+    expect(bodyMaterial(graph.getPlayerMesh('p-red')!).color.getHex()).toBe(AVATAR_TEAM_TINT.red);
+    expect(bodyMaterial(blueGroup).color.getHex()).toBe(AVATAR_TEAM_TINT.blue);
+    expect(AVATAR_TEAM_TINT.red).not.toBe(AVATAR_TEAM_TINT.blue);
+
+    graph.syncPlayers([red, { ...blue, alive: false, health: 0 }], 'p-red', 1 / 60);
+    expect(graph.getPlayerMesh('p-blue')!.visible).toBe(true);
+    expect(graph.getAvatarRig('p-blue')!.getClip()).toBe('Death');
+
+    graph.syncPlayers([red], 'p-red');
+    expect(graph.getPlayerMesh('p-blue')).toBeUndefined();
+    graph.dispose();
+    expect(graph.getPlayerMeshCount()).toBe(0);
+  });
+
+  it('shows the GLB AK for red and the GLB M4 for blue, keeps recoil, and hides the weapon when dead', () => {
+    const graph = new ArenaSceneGraph();
+    graph.applyAssets(createFakeAssetBundle());
+    const red = makePlayer({ id: 'p-red', team: 'red' });
+    const blue = makePlayer({ id: 'p-blue', team: 'blue' });
+    const room = makeRoom([red, blue]);
+    const rig = graph.camera.getObjectByName('weapon-rig')!;
+    const ak = graph.camera.getObjectByName('weapon-viewmodel-AK-47')!;
+    const m4 = graph.camera.getObjectByName('weapon-viewmodel-M4')!;
+    expect(ak.getObjectByName('ak47-soviet')).toBeDefined();
+    expect(m4.getObjectByName('m4a1-nisu')).toBeDefined();
+
+    graph.syncFirstPersonView(room, { localPlayerId: 'p-red', yawRad: 0, pitchRad: 0, recoil: createRecoilState() });
+    expect(graph.getActiveWeaponViewmodel()).toBe('AK-47');
+    expect(ak.visible).toBe(true);
+    expect(m4.visible).toBe(false);
+    const restZ = rig.position.z;
+    graph.syncFirstPersonView(room, {
+      localPlayerId: 'p-red',
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: applyRecoilShot('AK-47', createRecoilState()),
+    });
+    expect(rig.position.z).toBeGreaterThan(restZ);
+    expect(rig.rotation.x).toBeGreaterThan(0);
+
+    graph.syncFirstPersonView(room, { localPlayerId: 'p-blue', yawRad: 0, pitchRad: 0, recoil: createRecoilState() });
+    expect(graph.getActiveWeaponViewmodel()).toBe('M4');
+    expect(m4.visible).toBe(true);
+    expect(ak.visible).toBe(false);
+
+    graph.syncFirstPersonView(makeRoom([red, { ...blue, alive: false, health: 0 }]), {
+      localPlayerId: 'p-blue',
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+    });
+    expect(graph.getActiveWeaponViewmodel()).toBeNull();
+    graph.dispose();
+  });
+
+  it('ArenaViewport.applyAssets turns on shadows only when the renderer has a shadow map, and advances avatars with frame time (0 in static mode)', () => {
+    const fake = createFakeRenderer();
+    const viewport = new ArenaViewport({
+      container: document.createElement('div'),
+      testMode: true,
+      createRenderer: () => fake.renderer,
+    });
+    const renders = fake.renderCount();
+    viewport.applyAssets(createFakeAssetBundle());
+    expect(fake.renderer.shadowMap.enabled).toBe(true);
+    expect(fake.renderer.toneMapping).toBe(THREE.ACESFilmicToneMapping);
+    expect(fake.renderCount()).toBe(renders + 1);
+
+    const blue = makePlayer({ id: 'p-blue', team: 'blue' });
+    viewport.syncRenderedFrame([blue], null, { localPlayerId: null, yawRad: 0, pitchRad: 0, recoil: createRecoilState() });
+    const idle = viewport.graph.getAvatarRig('p-blue')!.getAction('Idle')!;
+    viewport.syncRenderedFrame([blue], null, { localPlayerId: null, yawRad: 0, pitchRad: 0, recoil: createRecoilState() });
+    expect(idle.time).toBe(0); // statik mod: poz uygulanır, zaman ilerlemez
+    viewport.dispose();
+
+    // shadowMap olmayan renderer çökmeden çalışır
+    const bare = createFakeRenderer();
+    delete (bare.renderer as unknown as { shadowMap?: unknown }).shadowMap;
+    const vp2 = new ArenaViewport({
+      container: document.createElement('div'),
+      testMode: true,
+      createRenderer: () => bare.renderer,
+    });
+    expect(() => vp2.applyAssets(createFakeAssetBundle())).not.toThrow();
+    vp2.dispose();
+  });
+
+  it('keeps the asset-less (testMode) look unchanged when no assets are applied', () => {
+    const graph = new ArenaSceneGraph();
+    expect(graph.hasAssets()).toBe(false);
+    expect(graph.scene.background).toBeInstanceOf(THREE.Color);
+    expect(graph.scene.environment).toBeNull();
     graph.dispose();
   });
 });

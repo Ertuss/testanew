@@ -38,6 +38,8 @@
      "<tuzak> — <bunun yerine ne yapılmalı> — <spec/bulgu kaynağından>". -->
 - Kare döngüsüyle ilerleyen durum (öngörü/enterpolasyon) döngü kapalıyken (`testMode` / `prefers-reduced-motion`) hiç ilerlemez — statik çizim yolu ham sunucu durumunu kullanmalıdır (`selectRenderFrame`) — spec 0003, review round 1 H-1.
 - rAF ile FPS sınırlarken son kare zamanını `now`'a sıfırlamak 120'nin katı olmayan yenileme hızlarında (144/165 Hz) FPS'i yarıya düşürür — kalanı taşı (bütçeyi bir aralık ilerlet) ve ~1 ms titreme toleransı bırak (`FramePacer`) — spec 0003, review round 1 M-1.
+- `SkeletonUtils.clone` ile klonlanan avatarlar şablonun geometri ve malzemelerini paylaşır — avatar gruplarını genel `disposeObject3D` ile değil `AvatarRig.dispose()` ile kaldır, takım rengini paylaşılan malzemeye yazma (takım başına önbellekli klon, `TeamMaterials`) — spec 0005 plan.
+- Testlerdeki sahte `WebGLRenderer`'da `shadowMap` (ve diğer GPU alanları) bulunmayabilir — renderer ayarlarını yalnızca alan varsa yap (`ArenaViewport.applyAssets`) — spec 0005 plan.
 
 ## Enforced by tooling
 - `tsc --noEmit`: `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes` uyumlu tip güvenliği.

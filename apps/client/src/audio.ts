@@ -106,6 +106,8 @@ export class SoundEngine {
   private readonly createContext: AudioContextFactory;
   private readonly fetcher: AudioFetcher;
   private readonly random: () => number;
+  /** Grup başına son çalınan varyant: art arda aynı varyant çalınmaz (spec 0005 AC-6). */
+  private readonly lastVariant = new Map<SoundId, SoundId>();
   private ctx: AudioContextLike | null = null;
   private readonly buffers = new Map<SoundId, AudioBufferLike>();
   private preloadStarted = false;
@@ -188,7 +190,8 @@ export class SoundEngine {
     if (this.disabled || this.muted || this.volume <= 0 || !this.ctx) {
       return false;
     }
-    const buffer = this.buffers.get(this.pickVariant(id));
+    const variant = this.pickVariant(id);
+    const buffer = this.buffers.get(variant);
     if (!buffer) {
       return false;
     }
@@ -206,17 +209,23 @@ export class SoundEngine {
       source.connect(gainNode);
       gainNode.connect(this.ctx.destination);
       source.start(0);
+      if (SOUND_VARIANTS[id]) this.lastVariant.set(id, variant);
       return true;
     } catch {
       return false;
     }
   }
 
-  /** Varyant grubundan yüklenmiş bir kimlik seçer; grup yoksa kimliğin kendisi. */
+  /**
+   * Varyant grubundan yüklenmiş bir kimlik seçer (birden fazla varsa son çalınan hariç); grup yoksa
+   * kimliğin kendisi. Seçim kaydedilmez — kayıt yalnızca gerçekten çalınınca yapılır.
+   */
   pickVariant(id: SoundId): SoundId {
     const group = SOUND_VARIANTS[id];
     if (!group) return id;
-    const loaded = group.filter((v) => this.buffers.has(v));
+    const available = group.filter((v) => this.buffers.has(v));
+    const last = this.lastVariant.get(id);
+    const loaded = available.length > 1 ? available.filter((v) => v !== last) : available;
     if (loaded.length === 0) return id;
     const r = this.random();
     const idx = Math.min(loaded.length - 1, Math.max(0, Math.floor((Number.isFinite(r) ? r : 0) * loaded.length)));
