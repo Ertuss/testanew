@@ -1,6 +1,6 @@
 # Spec 0003 — smooth-120fps-and-audio
 
-- Status: In progress
+- Status: Shipped
 - Mode: lite
 - Plan: `specs/plans/0003-plan.md`
 - Self-critique: done
@@ -39,21 +39,21 @@ Oyuncuların tarayıcıda yaşadığı 30 Hz sıçramalı hareket hissini ortada
   - VDS'e SSH deploy (ayrı aşama)
 
 ## Acceptance criteria
-- [ ] AC-1 — **Maksimum 120 FPS sınırı, FPS ve Ping göstergesi:** Çizim döngüsü `120 FPS` üst sınırını (`>= 1000/120 ms` kare aralığı) uygular; yüksek hızlı tetiklemelerde fazla kareler atlanır; oyun içi HUD güncel FPS değerini ve yanında sunucu gidiş-dönüş Ping (`ms`) değerini `< 60 ms` yeşil, `60–120 ms` sarı, `> 120 ms` kırmızı renk sınıfıyla gösterir.
-- [ ] AC-2 — **İstemci hareket öngörüsü ve sunucu mutabakatı:** Yerel oyuncunun `WASD` hareketi sunucu paketi beklemeden her karede ortak çarpışma kurallarıyla ilerler; küçük sunucu sapmaları yumuşakça giderilir, büyük sapma/respawn/maç sıfırlama anında sunucu konumu anında benimsenir.
-- [ ] AC-3 — **Diğer oyuncuların enterpolasyonu ve warp engeli:** Diğer oyuncuların konum ve `yaw` açıları 30 Hz sunucu paketleri arasında yumuşakça enterpole edilir; respawn veya maç sıfırlama sonrası büyük konum sıçramasında kayma yapmadan yeni doğma konumuna anında geçilir.
-- [ ] AC-4 — **Hazır ses dosyası yükleyici ve güvenli hata toleransı:** Ses motoru açık lisanslı (CC0) hazır ses dosyalarını (`AK-47`, `M4`, adım, doldurma, boş tetik, isabet, öldürme, hasar alma) yükler ve ilk kullanıcı etkileşiminde etkinleşir; yüklenemeyen veya eksik ses dosyası oyunu çökertmez.
-- [ ] AC-5 — **Savaş ve mesafeli rakip ses tetikleyicileri:** `AK-47` ve `M4` atışlarında ilgili silah sesi, boş şarjörde boş tetik, doldurmada şarjör sesi, `hit_confirm` ile isabet/öldürme sesi, can azalmasında hasar sesi ve diğer oyuncuların ateşinde mesafeye göre kısılan silah sesi tetiklenir; ölü veya `match_end` durumlarında ateş sesi çalmaz.
-- [ ] AC-6 — **Yürüme adım sesleri:** Aktif oyunda (`playing`) hayattaki oyuncu hareket ederken belirli adım mesafesi tamamlandığında yürüme sesi tetiklenir; oyuncu durduğunda, öldüğünde, `paused` veya `match_end` durumundayken adım sesi çalmaz.
-- [ ] AC-7 — **Ses düzeyi ve sessize alma kontrolü:** `paused` ekranında erişilebilir ses düzeyi kaydırıcısı (`0%–100%`) ve sessize alma düğmesi (`aria-pressed` + `M` kısayolu) bulunur; sessiz veya `0%` durumunda hiçbir ses çıkışı üretilmez ve tercih oturum boyunca korunur.
-- [ ] AC-8 — **UX odak/klavye ve deterministik mod (`B-3`, `B-4`, `B-5`):** `paused` ekranında `Tab` tuşu butonlar arası odak gezinmesini engellemez (`Tab` skor tablosu yalnızca aktif `playing` modunda açılır), `window.blur` anında skor tablosu ve basılı tuşlar sıfırlanır, oda kodu geri bildirim metni seçilebilir ve `?testMode=1` ses ile sürekli çizim döngüsünü kapalı tutar.
+- [x] AC-1 — **Maksimum 120 FPS sınırı, FPS ve Ping göstergesi:** Çizim döngüsü `120 FPS` üst sınırını (`>= 1000/120 ms` kare aralığı) uygular; yüksek hızlı tetiklemelerde fazla kareler atlanır; oyun içi HUD güncel FPS değerini ve yanında sunucu gidiş-dönüş Ping (`ms`) değerini `< 60 ms` yeşil, `60–120 ms` sarı, `> 120 ms` kırmızı renk sınıfıyla gösterir.
+- [x] AC-2 — **İstemci hareket öngörüsü ve sunucu mutabakatı:** Yerel oyuncunun `WASD` hareketi sunucu paketi beklemeden her karede ortak çarpışma kurallarıyla ilerler; küçük sunucu sapmaları yumuşakça giderilir, büyük sapma/respawn/maç sıfırlama anında sunucu konumu anında benimsenir.
+- [x] AC-3 — **Diğer oyuncuların enterpolasyonu ve warp engeli:** Diğer oyuncuların konum ve `yaw` açıları 30 Hz sunucu paketleri arasında yumuşakça enterpole edilir; respawn veya maç sıfırlama sonrası büyük konum sıçramasında kayma yapmadan yeni doğma konumuna anında geçilir.
+- [x] AC-4 — **Hazır ses dosyası yükleyici ve güvenli hata toleransı:** Ses motoru açık lisanslı (CC0) hazır ses dosyalarını (`AK-47`, `M4`, adım, doldurma, boş tetik, isabet, öldürme, hasar alma) yükler ve ilk kullanıcı etkileşiminde etkinleşir; yüklenemeyen veya eksik ses dosyası oyunu çökertmez.
+- [x] AC-5 — **Savaş ve mesafeli rakip ses tetikleyicileri:** `AK-47` ve `M4` atışlarında ilgili silah sesi, boş şarjörde boş tetik, doldurmada şarjör sesi, `hit_confirm` ile isabet/öldürme sesi, can azalmasında hasar sesi ve diğer oyuncuların ateşinde mesafeye göre kısılan silah sesi tetiklenir; ölü veya `match_end` durumlarında ateş sesi çalmaz.
+- [x] AC-6 — **Yürüme adım sesleri:** Aktif oyunda (`playing`) hayattaki oyuncu hareket ederken belirli adım mesafesi tamamlandığında yürüme sesi tetiklenir; oyuncu durduğunda, öldüğünde, `paused` veya `match_end` durumundayken adım sesi çalmaz.
+- [x] AC-7 — **Ses düzeyi ve sessize alma kontrolü:** `paused` ekranında erişilebilir ses düzeyi kaydırıcısı (`0%–100%`) ve sessize alma düğmesi (`aria-pressed` + `M` kısayolu) bulunur; sessiz veya `0%` durumunda hiçbir ses çıkışı üretilmez ve tercih oturum boyunca korunur.
+- [x] AC-8 — **UX odak/klavye ve deterministik mod (`B-3`, `B-4`, `B-5`):** `paused` ekranında `Tab` tuşu butonlar arası odak gezinmesini engellemez (`Tab` skor tablosu yalnızca aktif `playing` modunda açılır), `window.blur` anında skor tablosu ve basılı tuşlar sıfırlanır, oda kodu geri bildirim metni seçilebilir ve `?testMode=1` ses ile sürekli çizim döngüsünü kapalı tutar.
 
 ## Definition of Done
-- [ ] Every acceptance criterion mapped to proof (test or reproducible observation)
-- [ ] `scripts/check` green
-- [ ] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
-- [ ] Docs / ADRs updated if behavior or architecture changed
-- [ ] Spec moved to `specs/done/` (it becomes immutable there)
+- [x] Every acceptance criterion mapped to proof (test or reproducible observation)
+- [x] `scripts/check` green
+- [x] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
+- [x] Docs / ADRs updated if behavior or architecture changed
+- [x] Spec moved to `specs/done/` (it becomes immutable there)
 
 ## Scorecard (fill at ship — honest numbers make the process improvable)
 | Metric | Value |
