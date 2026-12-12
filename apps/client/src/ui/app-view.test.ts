@@ -650,3 +650,87 @@ describe('AppView 120 FPS telemetry, colored Ping, and audio controls (Spec 0003
     expect(ids.indexOf('resume-play-btn')).toBeLessThan(ids.indexOf('copy-room-code-btn'));
   });
 });
+
+describe('AppView asset loading and error screens (spec 0005 AC-7, AC-8)', () => {
+  let root: HTMLElement;
+  let transport: MockTransport;
+  let store: AppStateStore;
+  let view: AppView;
+
+  beforeEach(async () => {
+    document.body.replaceChildren();
+    root = document.createElement('main');
+    document.body.appendChild(root);
+    transport = new MockTransport();
+    store = new AppStateStore(transport, () => 10_000);
+    view = new AppView(root, store);
+    await store.createRoom('Asset');
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom('ASSET1', [makePlayer({ id: 'p-1', nickname: 'Asset', team: 'red' })]),
+    });
+  });
+
+  afterEach(() => {
+    view.dispose();
+    store.dispose();
+  });
+
+  it('shows the paused screen in the default idle state (testMode: no asset loading)', () => {
+    expect(store.getState().assetStatus).toEqual({ phase: 'idle' });
+    expect(root.querySelector('#paused-overlay')).not.toBeNull();
+    expect(root.querySelector('#asset-loading-overlay')).toBeNull();
+    expect(root.querySelector('#asset-error-overlay')).toBeNull();
+  });
+
+  it('covers the room with an accessible progress screen while loading, then opens the paused screen when ready', () => {
+    store.setAssetStatus({ phase: 'loading', progress: 0 });
+    expect(root.querySelector('#paused-overlay')).toBeNull();
+    const bar = root.querySelector<HTMLElement>('#asset-progress')!;
+    expect(bar.getAttribute('role')).toBe('progressbar');
+    expect(bar.getAttribute('aria-valuemin')).toBe('0');
+    expect(bar.getAttribute('aria-valuemax')).toBe('100');
+    expect(bar.getAttribute('aria-valuenow')).toBe('0');
+    const text = root.querySelector<HTMLElement>('#asset-progress-text')!;
+    expect(text.getAttribute('aria-live')).toBe('polite');
+    expect(text.textContent).toBe('Yükleniyor… %0');
+
+    store.setAssetStatus({ phase: 'loading', progress: 57 });
+    expect(bar.getAttribute('aria-valuenow')).toBe('57');
+    expect(text.textContent).toBe('Yükleniyor… %57');
+    store.setAssetStatus({ phase: 'loading', progress: 100 });
+    expect(bar.getAttribute('aria-valuenow')).toBe('100');
+
+    store.setAssetStatus({ phase: 'ready' });
+    expect(root.querySelector('#asset-loading-overlay')).toBeNull();
+    expect(root.querySelector('#paused-overlay')).not.toBeNull();
+  });
+
+  it('shows the failed asset name with a keyboard-usable "Yeniden dene" button; a successful retry opens the paused screen', () => {
+    let retries = 0;
+    store.setAssetRetryHandler(() => {
+      retries += 1;
+      store.setAssetStatus({ phase: 'loading', progress: 80 });
+      store.setAssetStatus({ phase: 'ready' });
+    });
+    store.setAssetStatus({ phase: 'error', failedAsset: 'Gökyüzü' });
+
+    expect(root.querySelector('#paused-overlay')).toBeNull();
+    const overlay = root.querySelector<HTMLElement>('#asset-error-overlay')!;
+    expect(overlay.getAttribute('role')).toBe('alert');
+    expect(overlay.querySelector('#asset-error-message')?.textContent).toContain('Gökyüzü');
+    const retry = overlay.querySelector<HTMLButtonElement>('#asset-retry-btn')!;
+    expect(retry.tagName).toBe('BUTTON');
+    expect(retry.type).toBe('button');
+    expect(retry.tabIndex).toBeGreaterThanOrEqual(0);
+    expect(retry.textContent).toBe('Yeniden dene');
+
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+    retry.click(); // klavyede Enter/Space bir <button>'da click olayını tetikler
+    expect(retries).toBe(1);
+    expect(root.querySelector('#asset-error-overlay')).toBeNull();
+    expect(root.querySelector('#paused-overlay')).not.toBeNull();
+  });
+});

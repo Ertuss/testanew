@@ -6,7 +6,13 @@ import {
   type RoomSnapshot,
   type ServerMessage,
 } from '@fps/shared';
-import { AppStateStore, shouldSendInput, type SoundEvent } from './state.js';
+import {
+  AppStateStore,
+  isAssetGateBlocking,
+  shouldSendInput,
+  type AssetStatus,
+  type SoundEvent,
+} from './state.js';
 import type { Transport } from './transport.js';
 
 function makePlayer(
@@ -317,6 +323,65 @@ describe('AppStateStore jump, quiet walk and remote movement sounds (spec 0004)'
     transport.emit(land);
     expect(events.filter((e) => e.kind === 'remote')).toHaveLength(2);
     expect(events.length).toBeGreaterThanOrEqual(afterDeath);
+    store.dispose();
+  });
+});
+
+describe('AppStateStore asset loading status (spec 0005 AC-7, AC-8)', () => {
+  it('starts idle (non-blocking), tracks clamped loading progress, error with asset name, and ready', () => {
+    const store = new AppStateStore(new StubTransport(), () => 1000);
+    const seen: AssetStatus[] = [];
+    store.subscribe((s) => seen.push(s.assetStatus));
+    expect(store.getState().assetStatus).toEqual({ phase: 'idle' });
+    expect(isAssetGateBlocking(store.getState().assetStatus)).toBe(false);
+
+    store.setAssetStatus({ phase: 'loading', progress: 0 });
+    store.setAssetStatus({ phase: 'loading', progress: 42.4 });
+    store.setAssetStatus({ phase: 'loading', progress: 42.4 }); // değişmedi → yayın yok
+    store.setAssetStatus({ phase: 'loading', progress: 140 });
+    expect(store.getState().assetStatus).toEqual({ phase: 'loading', progress: 100 });
+    expect(isAssetGateBlocking(store.getState().assetStatus)).toBe(true);
+
+    store.setAssetStatus({ phase: 'error', failedAsset: 'Gökyüzü' });
+    expect(isAssetGateBlocking(store.getState().assetStatus)).toBe(true);
+    store.setAssetStatus({ phase: 'ready' });
+    expect(isAssetGateBlocking(store.getState().assetStatus)).toBe(false);
+
+    expect(seen.map((s) => (s.phase === 'loading' ? `loading:${s.progress}` : s.phase))).toEqual([
+      'idle',
+      'loading:0',
+      'loading:42',
+      'loading:100',
+      'error',
+      'ready',
+    ]);
+    store.dispose();
+  });
+
+  it('calls the retry handler only from the error state and keeps the asset status across leaving a room', async () => {
+    const transport = new StubTransport();
+    const store = new AppStateStore(transport, () => 1000);
+    await store.createRoom('Kirmizi');
+    transport.emit({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom([makePlayer({ id: 'p-1', team: 'red' })]),
+    });
+    expect(store.getState().status).toBe('success');
+    let retries = 0;
+    store.setAssetRetryHandler(() => {
+      retries += 1;
+    });
+    store.setAssetStatus({ phase: 'loading', progress: 10 });
+    store.retryAssets();
+    expect(retries).toBe(0);
+    store.setAssetStatus({ phase: 'error', failedAsset: 'Karakter modeli' });
+    store.retryAssets();
+    expect(retries).toBe(1);
+
+    store.setAssetStatus({ phase: 'ready' });
+    store.returnToLobby();
+    expect(store.getState().assetStatus).toEqual({ phase: 'ready' });
     store.dispose();
   });
 });

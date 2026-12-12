@@ -1,6 +1,6 @@
 import type { KillFeedEntry, PlayerSnapshot } from '@fps/shared';
 import { classifyPing } from '../motion.js';
-import type { AppState, AppStateStore } from '../state.js';
+import { isAssetGateBlocking, type AppState, type AppStateStore } from '../state.js';
 
 export interface AppViewOptions {
   readonly onRequestPlay?: () => void;
@@ -52,6 +52,12 @@ interface HudDomRefs {
   readonly matchEndCountdown: HTMLElement;
   readonly disconnectBanner: HTMLElement;
   readonly disconnectMsg: HTMLElement;
+  readonly assetLoadingWrap: HTMLElement;
+  readonly assetProgressBar: HTMLElement;
+  readonly assetProgressFill: HTMLElement;
+  readonly assetProgressText: HTMLElement;
+  readonly assetErrorWrap: HTMLElement;
+  readonly assetErrorMsg: HTMLElement;
   lastPausedState: boolean | null;
   lastKillFeedKey: string;
   lastRedKey: string;
@@ -121,7 +127,8 @@ export class AppView {
       prev.fps === next.fps &&
       prev.pingMs === next.pingMs &&
       prev.audioVolume === next.audioVolume &&
-      prev.audioMuted === next.audioMuted
+      prev.audioMuted === next.audioMuted &&
+      prev.assetStatus === next.assetStatus
     );
   }
 
@@ -616,6 +623,52 @@ export class AppView {
     discActions.append(retryBtn, backBtn);
     disconnectBanner.append(disconnectMsg, discActions);
 
+    // 11) Spec 0005: asset yükleme ekranı (ilerleme yüzdesi, ekran okuyucuya duyurulur)
+    const assetLoadingWrap = document.createElement('div');
+    assetLoadingWrap.id = 'asset-loading-overlay';
+    assetLoadingWrap.className = 'center-overlay';
+    const assetLoadingPanel = document.createElement('div');
+    assetLoadingPanel.className = 'overlay-panel';
+    const assetLoadingHeading = document.createElement('h2');
+    assetLoadingHeading.textContent = 'OYUN YÜKLENİYOR';
+    const assetProgressBar = document.createElement('div');
+    assetProgressBar.id = 'asset-progress';
+    assetProgressBar.className = 'asset-progress';
+    assetProgressBar.setAttribute('role', 'progressbar');
+    assetProgressBar.setAttribute('aria-label', 'Oyun dosyalarının yüklenme ilerlemesi');
+    assetProgressBar.setAttribute('aria-valuemin', '0');
+    assetProgressBar.setAttribute('aria-valuemax', '100');
+    const assetProgressFill = document.createElement('div');
+    assetProgressFill.className = 'asset-progress-fill';
+    assetProgressBar.appendChild(assetProgressFill);
+    const assetProgressText = document.createElement('p');
+    assetProgressText.id = 'asset-progress-text';
+    assetProgressText.setAttribute('aria-live', 'polite');
+    assetLoadingPanel.append(assetLoadingHeading, assetProgressBar, assetProgressText);
+    assetLoadingWrap.appendChild(assetLoadingPanel);
+
+    // 12) Spec 0005: asset yükleme hatası (yüklenemeyen asset adı + klavyeyle kullanılabilen Yeniden dene)
+    const assetErrorWrap = document.createElement('div');
+    assetErrorWrap.id = 'asset-error-overlay';
+    assetErrorWrap.className = 'center-overlay';
+    assetErrorWrap.setAttribute('role', 'alert');
+    const assetErrorPanel = document.createElement('div');
+    assetErrorPanel.className = 'overlay-panel';
+    const assetErrorHeading = document.createElement('h2');
+    assetErrorHeading.className = 'team-red';
+    assetErrorHeading.textContent = 'OYUN DOSYALARI YÜKLENEMEDİ';
+    const assetErrorMsg = document.createElement('p');
+    assetErrorMsg.id = 'asset-error-message';
+    const assetRetryBtn = document.createElement('button');
+    assetRetryBtn.type = 'button';
+    assetRetryBtn.id = 'asset-retry-btn';
+    assetRetryBtn.textContent = 'Yeniden dene';
+    assetRetryBtn.addEventListener('click', () => {
+      this.store.retryAssets();
+    });
+    assetErrorPanel.append(assetErrorHeading, assetErrorMsg, assetRetryBtn);
+    assetErrorWrap.appendChild(assetErrorPanel);
+
     this.root.replaceChildren(hud);
 
     return {
@@ -664,6 +717,12 @@ export class AppView {
       matchEndCountdown,
       disconnectBanner,
       disconnectMsg,
+      assetLoadingWrap,
+      assetProgressBar,
+      assetProgressFill,
+      assetProgressText,
+      assetErrorWrap,
+      assetErrorMsg,
       lastPausedState: null,
       lastKillFeedKey: '',
       lastRedKey: '',
@@ -678,8 +737,14 @@ export class AppView {
     const selfPlayer = room?.players.find((p) => p.id === state.playerId) ?? null;
     const isMatchEnd = room?.matchStatus === 'match_end';
     const isEliminated = Boolean(selfPlayer && !selfPlayer.alive && !isMatchEnd);
+    // Spec 0005: yükleme / hata ekranı oda ekranını örter; idle (testMode) ve ready engellemez
+    const assetBlocking = isAssetGateBlocking(state.assetStatus);
     const isPaused =
-      state.status === 'success' && !state.pointerLocked && !isEliminated && !isMatchEnd;
+      state.status === 'success' &&
+      !state.pointerLocked &&
+      !isEliminated &&
+      !isMatchEnd &&
+      !assetBlocking;
 
     // 0) Telemetri: FPS + Renkli Ping (ms) + Ses Durumu
     // Ölçüm yokken (ilk 500 ms veya rAF kapalı statik mod) yanıltıcı "0 FPS" yerine "—" göster
@@ -853,6 +918,21 @@ export class AppView {
     this.syncChildPresence(dom.hud, dom.disconnectBanner, isDisconnected);
     if (isDisconnected) {
       dom.disconnectMsg.textContent = state.errorMessage ?? 'Sunucu bağlantısı koptu.';
+    }
+
+    // 11–12) Spec 0005: asset yükleme ve hata ekranları
+    const asset = state.assetStatus;
+    this.syncChildPresence(dom.hud, dom.assetLoadingWrap, asset.phase === 'loading');
+    if (asset.phase === 'loading') {
+      const pct = String(asset.progress);
+      dom.assetProgressBar.setAttribute('aria-valuenow', pct);
+      dom.assetProgressBar.setAttribute('aria-valuetext', `%${pct}`);
+      dom.assetProgressFill.style.width = `${pct}%`;
+      dom.assetProgressText.textContent = `Yükleniyor… %${pct}`;
+    }
+    this.syncChildPresence(dom.hud, dom.assetErrorWrap, asset.phase === 'error');
+    if (asset.phase === 'error') {
+      dom.assetErrorMsg.textContent = `${asset.failedAsset} yüklenemedi. Bağlantını kontrol edip yeniden dene.`;
     }
   }
 

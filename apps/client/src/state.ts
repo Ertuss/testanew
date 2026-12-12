@@ -25,6 +25,21 @@ export type SoundEvent =
   | { readonly kind: 'local'; readonly sound: SoundId }
   | { readonly kind: 'remote'; readonly sound: SoundId; readonly origin: Vec3 };
 
+/**
+ * Spec 0005: oyun asset'lerinin yükleme durumu. `idle`: yükleme hiç başlamadı (ör. `?testMode=1`) —
+ * oyun ekranını engellemez; yalnızca `loading` ve `error` oda ekranını örter.
+ */
+export type AssetStatus =
+  | { readonly phase: 'idle' }
+  | { readonly phase: 'loading'; readonly progress: number }
+  | { readonly phase: 'error'; readonly failedAsset: string }
+  | { readonly phase: 'ready' };
+
+/** Yükleme veya hata ekranı oda ekranını örtüyor mu (spec 0005 AC-7, AC-8). */
+export function isAssetGateBlocking(status: AssetStatus): boolean {
+  return status.phase === 'loading' || status.phase === 'error';
+}
+
 export interface AppState {
   readonly status: ScreenStatus;
   readonly playerId: string | null;
@@ -43,6 +58,7 @@ export interface AppState {
   readonly pingMs: number | null;
   readonly audioVolume: number;
   readonly audioMuted: boolean;
+  readonly assetStatus: AssetStatus;
 }
 
 /** Sunucuya en son gönderilen hareket/nişan girdisi. */
@@ -98,6 +114,7 @@ export class AppStateStore {
     pingMs: null,
     audioVolume: 0.7,
     audioMuted: false,
+    assetStatus: { phase: 'idle' },
   };
 
   private lastShotAtMs = -Infinity;
@@ -107,6 +124,7 @@ export class AppStateStore {
   private readonly unsubMessage: () => void;
   private readonly unsubDisconnect: () => void;
   private readonly clock: () => number;
+  private assetRetryHandler: (() => void) | null = null;
 
   constructor(
     private readonly transport: Transport,
@@ -267,6 +285,32 @@ export class AppStateStore {
     const clamped = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0;
     if (this.state.audioVolume === clamped) return;
     this.setState({ ...this.state, audioVolume: clamped });
+  }
+
+  setAssetStatus(status: AssetStatus): void {
+    const prev = this.state.assetStatus;
+    const next: AssetStatus =
+      status.phase === 'loading'
+        ? { phase: 'loading', progress: Math.max(0, Math.min(100, Math.round(status.progress))) }
+        : status;
+    if (
+      prev.phase === next.phase &&
+      (next.phase !== 'loading' || (prev.phase === 'loading' && prev.progress === next.progress)) &&
+      (next.phase !== 'error' || (prev.phase === 'error' && prev.failedAsset === next.failedAsset))
+    ) {
+      return;
+    }
+    this.setState({ ...this.state, assetStatus: next });
+  }
+
+  /** Hata ekranındaki "Yeniden dene" düğmesinin çağıracağı işlem (main.ts bağlar). */
+  setAssetRetryHandler(handler: (() => void) | null): void {
+    this.assetRetryHandler = handler;
+  }
+
+  retryAssets(): void {
+    if (this.state.assetStatus.phase !== 'error') return;
+    this.assetRetryHandler?.();
   }
 
   setAudioMuted(muted: boolean): void {
@@ -442,6 +486,8 @@ export class AppStateStore {
       pingMs: null,
       audioVolume: this.state.audioVolume,
       audioMuted: this.state.audioMuted,
+      // Spec 0005: asset'ler oturum boyunca bir kez yüklenir; oda çıkış/girişinde durum korunur
+      assetStatus: this.state.assetStatus,
     };
   }
 

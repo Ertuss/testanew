@@ -656,3 +656,36 @@ button:disabled {
   animation: none !important;
   transition: none !important;
 }
+
+/* Spec 0005: asset yükleme ilerlemesi ve hata ekranı */
+#asset-loading-overlay,
+#asset-error-overlay {
+  background: rgba(4, 7, 13, 0.9);
+  z-index: 6;
+}
+
+.asset-progress {
+  height: 0.7rem;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border-bright);
+  overflow: hidden;
+}
+
+.asset-progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--amber);
+  transition: width 120ms linear;
+}
+
+#asset-progress-text {
+  margin: 0;
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asset-progress-fill {
+    transition: none;
+  }
+}
