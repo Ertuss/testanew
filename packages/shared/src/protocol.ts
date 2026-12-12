@@ -34,7 +34,10 @@ export interface PlayerSnapshot {
   readonly team: Team;
   readonly weapon: WeaponId;
   readonly health: number;
+  /** Gerçek yükseklik dahil konum (y: ayak seviyesi; zıplama, kasa üstü, düşme). */
   readonly position: Vec3;
+  /** Sunucuya göre oyuncu yerde ya da kasa üstünde mi (eski istemci/fikstürlerde yok = yerde). */
+  readonly grounded?: boolean;
   readonly yawRad: number;
   readonly pitchRad: number;
   readonly ammo: number;
@@ -59,6 +62,9 @@ export interface RoomSnapshot {
   readonly killFeed: readonly KillFeedEntry[];
 }
 
+/** Sunucunun yetkili hareketten ürettiği uzak oyuncu sesleri (spec 0004). */
+export type PlayerSoundKind = 'footstep' | 'land';
+
 export type ClientMessage =
   | { readonly type: 'create_room'; readonly nickname: string }
   | { readonly type: 'join_room'; readonly roomCode: string; readonly nickname: string }
@@ -69,7 +75,10 @@ export type ClientMessage =
       readonly moveRight: number;
       readonly yawRad: number;
       readonly pitchRad: number;
+      /** `Shift` basılı: yarı hız, adım sesi yok. Gönderilmezse false. */
+      readonly quietWalk?: boolean;
     }
+  | { readonly type: 'jump' }
   | { readonly type: 'shoot' }
   | { readonly type: 'reload' }
   | { readonly type: 'ping'; readonly clientTimeMs: number };
@@ -88,6 +97,12 @@ export type ServerMessage =
       readonly type: 'player_shot';
       readonly shooterId: string;
       readonly weapon: WeaponId;
+      readonly origin: Vec3;
+    }
+  | {
+      readonly type: 'player_sound';
+      readonly playerId: string;
+      readonly sound: PlayerSoundKind;
       readonly origin: Vec3;
     }
   | { readonly type: 'pong'; readonly clientTimeMs: number }
@@ -193,14 +208,21 @@ export function parseClientMessage(raw: string): Result<ClientMessage> {
       ) {
         return err(domainError('INVALID_MESSAGE'));
       }
+      const quietWalk = parsed['quietWalk'];
+      if (quietWalk !== undefined && typeof quietWalk !== 'boolean') {
+        return err(domainError('INVALID_MESSAGE'));
+      }
       return ok({
         type: 'player_input',
         moveForward: Math.max(-1, Math.min(1, parsed['moveForward'])),
         moveRight: Math.max(-1, Math.min(1, parsed['moveRight'])),
         yawRad: normalizeYaw(parsed['yawRad']),
         pitchRad: clampPitch(parsed['pitchRad']),
+        quietWalk: quietWalk === true,
       });
     }
+    case 'jump':
+      return ok({ type: 'jump' });
     case 'shoot':
       return ok({ type: 'shoot' });
     case 'reload':
@@ -255,6 +277,7 @@ function isValidPlayerSnapshot(value: unknown): value is PlayerSnapshot {
     (weapon === 'AK-47' || weapon === 'M4') &&
     isFiniteNumber(value['health']) &&
     isValidVec3(value['position']) &&
+    (value['grounded'] === undefined || typeof value['grounded'] === 'boolean') &&
     isFiniteNumber(value['yawRad']) &&
     isFiniteNumber(value['pitchRad']) &&
     isFiniteNumber(value['ammo']) &&
@@ -350,6 +373,22 @@ export function parseServerMessage(raw: string): Result<ServerMessage> {
         type: 'player_shot',
         shooterId: parsed['shooterId'],
         weapon,
+        origin: parsed['origin'],
+      });
+    }
+    case 'player_sound': {
+      const sound = parsed['sound'];
+      if (
+        typeof parsed['playerId'] !== 'string' ||
+        (sound !== 'footstep' && sound !== 'land') ||
+        !isValidVec3(parsed['origin'])
+      ) {
+        return err(domainError('INVALID_MESSAGE'));
+      }
+      return ok({
+        type: 'player_sound',
+        playerId: parsed['playerId'],
+        sound,
         origin: parsed['origin'],
       });
     }
