@@ -162,6 +162,42 @@ describe('AppStateStore audio triggers, RTT ping, and session audio persistence 
     store.dispose();
   });
 
+  it('plays m4_shot for a local M4 shooter and silences local and remote shots at match_end (L-1, AC-5)', async () => {
+    let now = 5000;
+    const transport = new StubTransport();
+    const store = new AppStateStore(transport, () => now);
+    const events: SoundEvent[] = [];
+    store.onSound((e) => events.push(e));
+
+    await store.createRoom('Mavi');
+    const blue = makePlayer({ id: 'p-1', team: 'blue' });
+    const red = makePlayer({ id: 'p-2', team: 'red' });
+    transport.emit({ type: 'room_joined', playerId: 'p-1', room: makeRoom([blue, red]) });
+    store.setPointerLocked(true);
+
+    // Yerel M4 atışı m4_shot çalar (ak47_shot değil)
+    store.shoot(now);
+    expect(events).toEqual([{ kind: 'local', sound: 'm4_shot' }]);
+
+    // Canlı ve kilitli oyuncu match_end'e geçer: yerel ve uzak atış sesleri susar
+    transport.emit({
+      type: 'room_state',
+      room: makeRoom([blue, red], { matchStatus: 'match_end', winnerTeam: 'red' }),
+    });
+    const countAtMatchEnd = events.length;
+    now += 1000;
+    store.shoot(now);
+    transport.emit({
+      type: 'player_shot',
+      shooterId: 'p-2',
+      weapon: 'AK-47',
+      origin: { x: -12, y: 0, z: -6 },
+    });
+    expect(events).toHaveLength(countAtMatchEnd);
+
+    store.dispose();
+  });
+
   it('measures ping RTT via ping/pong, ignores stale pong outside room, and preserves audio preferences across room leave (AC-1, AC-7)', async () => {
     let now = 1000;
     const transport = new StubTransport();
