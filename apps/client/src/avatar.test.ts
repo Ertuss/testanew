@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TEAM_YAW, type PlayerSnapshot } from '@fps/shared';
 import {
   AVATAR_CROSSFADE_SEC,
@@ -189,5 +189,35 @@ describe('AvatarRig (spec 0005 AC-1, AC-2)', () => {
     expect(rig.getSmoothedSpeed()).toBe(0);
     expect(rig.getClip()).toBe('Idle');
     rig.dispose();
+  });
+
+  it('disposes only its own skeleton clones, never the shared template skeleton, geometry or materials (review L-1)', () => {
+    const { rig, template } = makeRig();
+    rig.sync(makePlayer({ id: 'p-1', team: 'red' }), 0);
+    const own = new Set<THREE.Skeleton>();
+    rig.root.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh) own.add(o.skeleton);
+    });
+    const shared = new Set<THREE.Skeleton>();
+    const sharedGeo: THREE.BufferGeometry[] = [];
+    template.scene.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh) {
+        shared.add(o.skeleton);
+        sharedGeo.push(o.geometry);
+      }
+    });
+    expect(own.size).toBe(3);
+    for (const sk of own) expect(shared.has(sk)).toBe(false);
+
+    const disposed: THREE.Skeleton[] = [];
+    const spy = vi.spyOn(THREE.Skeleton.prototype, 'dispose').mockImplementation(function (this: THREE.Skeleton) {
+      disposed.push(this);
+    });
+    const geoSpy = vi.spyOn(THREE.BufferGeometry.prototype, 'dispose');
+    rig.dispose();
+    expect(new Set(disposed)).toEqual(own);
+    expect(geoSpy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    geoSpy.mockRestore();
   });
 });

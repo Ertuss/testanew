@@ -67,6 +67,8 @@ export class ArenaSceneGraph {
   private teamMaterials: TeamMaterials | null = null;
   private lastPlayers: readonly PlayerSnapshot[] = [];
   private lastLocalPlayerId: string | null = null;
+  /** Statik mod (testMode / reduced-motion): avatar klipleri geçişsiz, anında uygulanır. */
+  private instantAnimations = false;
   private readonly weaponRig: THREE.Group;
   private readonly akModel: THREE.Group;
   private readonly m4Model: THREE.Group;
@@ -168,7 +170,7 @@ export class ArenaSceneGraph {
           this.playerGroups.set(player.id, rig.root);
           this.scene.add(rig.root);
         }
-        rig.sync(player, dtSec);
+        rig.sync(player, dtSec, this.instantAnimations);
         // Asset modunda ölü oyuncu ölüm animasyonu için görünür kalır; yerel oyuncunun gövdesi gizli
         rig.root.visible = player.id !== localPlayerId;
       }
@@ -204,6 +206,10 @@ export class ArenaSceneGraph {
   /** Avatar karışımlarını ilerletir; statik modda `0` ile (poz uygulanır, zaman ilerlemez). */
   advanceAnimations(dtSec: number): void {
     for (const rig of this.avatarRigs.values()) rig.advance(dtSec);
+  }
+
+  setInstantAnimations(instant: boolean): void {
+    this.instantAnimations = instant;
   }
 
   hasAssets(): boolean {
@@ -509,6 +515,7 @@ export class ArenaViewport {
     this.graph = new ArenaSceneGraph(width / height);
     this.pacer = new FramePacer(options.maxFps ?? MAX_FPS);
     this.staticMode = options.testMode || Boolean(options.reducedMotion);
+    this.graph.setInstantAnimations(this.staticMode);
 
     let createdRenderer: THREE.WebGLRenderer | null = null;
     try {

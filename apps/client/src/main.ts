@@ -141,16 +141,22 @@ const viewport = new ArenaViewport({
 // Spec 0005: gerçek asset'ler testMode dışında bir kez yüklenir; testMode ilkel görünümle kalır (idle)
 if (!testMode) {
   const assetLibrary = new AssetLibrary(ASSET_MANIFEST, createThreeLoaders());
+  // Yalnızca en son deneme durumu yazabilir: hata ekranını yalnızca yeni bir loadAssets() kaldırır (H-1)
+  let attempt = 0;
   const loadAssets = () => {
+    const current = ++attempt;
     store.setAssetStatus({ phase: 'loading', progress: assetLibrary.getProgress() });
     assetLibrary
-      .load((percent) => store.setAssetStatus({ phase: 'loading', progress: percent }))
+      .load((percent) => {
+        if (current === attempt) store.setAssetStatus({ phase: 'loading', progress: percent });
+      })
       .then(
         (bundle) => {
           viewport.applyAssets(bundle);
           store.setAssetStatus({ phase: 'ready' });
         },
         (err: unknown) => {
+          if (current !== attempt) return;
           const label = err instanceof AssetLoadError ? err.label : 'oyun dosyaları';
           store.setAssetStatus({ phase: 'error', failedAsset: label });
         },

@@ -150,8 +150,12 @@ export class AvatarRig {
     return this.actions.get(name);
   }
 
-  /** Anlık görüntüyle eşitler; `dtSec > 0` ise hızı konum farkından günceller. */
-  sync(player: PlayerSnapshot, dtSec: number): void {
+  /**
+   * Anlık görüntüyle eşitler; `dtSec > 0` ise hızı konum farkından günceller. `instant`: statik mod
+   * (testMode / reduced-motion) — zaman ilerlemediği için klip değişimi çapraz geçişsiz hemen uygulanır,
+   * ölümde doğrudan son poz gösterilir (review round 1 M-1).
+   */
+  sync(player: PlayerSnapshot, dtSec: number, instant = false): void {
     this.setTeam(player.team);
     const pos = new THREE.Vector3(player.position.x, player.position.y, player.position.z);
     const respawned = this.lastAlive === false && player.alive;
@@ -173,7 +177,7 @@ export class AvatarRig {
 
     this.root.position.copy(pos);
     this.root.rotation.y = player.yawRad;
-    this.play(selectAvatarAnimation(player.alive, this.smoothedSpeed, respawned ? null : this.current));
+    this.play(selectAvatarAnimation(player.alive, this.smoothedSpeed, respawned ? null : this.current), instant);
   }
 
   /** Karışımı ilerletir; statik modda `0` ile çağrılır (bind pozu yerine idle / son ölüm pozu). */
@@ -184,6 +188,11 @@ export class AvatarRig {
   dispose(): void {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
+    // İskelet klonları rig'e aittir (SkeletonUtils.clone): GPU kemik dokularını serbest bırak (review L-1).
+    // Geometri ve malzemeler paylaşılır, dokunulmaz.
+    this.model.traverse((obj) => {
+      if (obj instanceof THREE.SkinnedMesh) obj.skeleton.dispose();
+    });
     this.actions.clear();
     this.root.remove(this.model);
   }
@@ -203,7 +212,7 @@ export class AvatarRig {
     });
   }
 
-  private play(next: AvatarClip): void {
+  private play(next: AvatarClip, instant: boolean): void {
     if (this.current === next) return;
     const nextAction = this.actions.get(next);
     if (!nextAction) {
@@ -215,6 +224,13 @@ export class AvatarRig {
     nextAction.enabled = true;
     nextAction.setEffectiveWeight(1);
     nextAction.play();
+    if (instant) {
+      if (prevAction && prevAction !== nextAction) prevAction.stop();
+      if (next === 'Death') nextAction.time = nextAction.getClip().duration;
+      this.current = next;
+      this.mixer.update(0);
+      return;
+    }
     if (prevAction && prevAction !== nextAction) {
       prevAction.crossFadeTo(nextAction, AVATAR_CROSSFADE_SEC, false);
     }

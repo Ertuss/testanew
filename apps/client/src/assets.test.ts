@@ -108,4 +108,53 @@ describe('AssetLibrary (spec 0005 AC-7, AC-8)', () => {
     expect(calls.filter((u) => u === '/assets/models/a.glb')).toHaveLength(1);
     expect(calls.filter((u) => u === '/assets/hdri/s.hdr')).toHaveLength(2);
   });
+
+  it('stops reporting progress once a run has failed, so later downloads cannot hide the error screen (review H-1)', async () => {
+    const { loaders, pending, calls, failNext } = controllableLoaders();
+    failNext.add('/assets/textures/g.jpg'); // hızlı 404
+    const lib = new AssetLibrary(MANIFEST, loaders);
+    const seen: number[] = [];
+    const first = lib.load((p) => seen.push(p));
+    const err = await first.catch((e: unknown) => e);
+    expect((err as AssetLoadError).label).toBe('Zemin dokusu');
+    const afterError = [...seen];
+
+    // Büyük dosyalar hatadan sonra iner: başarısız çalışma ilerleme bildirmez
+    pending.get('/assets/hdri/s.hdr')!.resolve();
+    await flush();
+    pending.get('/assets/models/a.glb')!.resolve();
+    await flush();
+    expect(seen).toEqual(afterError);
+    expect(lib.getProgress()).toBe(70);
+
+    // Yeniden deneme yalnızca başarısız dokuyu ister; inmiş olanlar tekrar istenmez
+    const retrySeen: number[] = [];
+    const retry = lib.load((p) => retrySeen.push(p));
+    pending.get('/assets/textures/g.jpg')!.resolve();
+    await retry;
+    expect(retrySeen).toEqual([70, 100]);
+    expect(calls.filter((u) => u === '/assets/hdri/s.hdr')).toHaveLength(1);
+    expect(calls.filter((u) => u === '/assets/models/a.glb')).toHaveLength(1);
+    expect(calls.filter((u) => u === '/assets/textures/g.jpg')).toHaveLength(2);
+  });
+
+  it('reuses still-downloading assets when retrying right after an error (no second request)', async () => {
+    const { loaders, pending, calls, failNext } = controllableLoaders();
+    failNext.add('/assets/textures/g.jpg');
+    const lib = new AssetLibrary(MANIFEST, loaders);
+    await lib.load().catch(() => undefined);
+    // HDRI ve model hâlâ iniyor; hemen yeniden dene
+    const retrySeen: number[] = [];
+    const retry = lib.load((p) => retrySeen.push(p));
+    expect(calls.filter((u) => u === '/assets/hdri/s.hdr')).toHaveLength(1);
+    expect(calls.filter((u) => u === '/assets/models/a.glb')).toHaveLength(1);
+    pending.get('/assets/hdri/s.hdr')!.resolve();
+    pending.get('/assets/models/a.glb')!.resolve();
+    pending.get('/assets/textures/g.jpg')!.resolve();
+    const bundle = await retry;
+    expect(bundle.has('sky')).toBe(true);
+    expect(retrySeen[0]).toBe(0);
+    expect(retrySeen[retrySeen.length - 1]).toBe(100);
+    expect(calls).toHaveLength(MANIFEST.length + 1);
+  });
 });

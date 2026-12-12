@@ -497,6 +497,21 @@ describe('ArenaSceneGraph with real assets (spec 0005 AC-1, AC-3, AC-4, AC-5)', 
     const idle = viewport.graph.getAvatarRig('p-blue')!.getAction('Idle')!;
     viewport.syncRenderedFrame([blue], null, { localPlayerId: null, yawRad: 0, pitchRad: 0, recoil: createRecoilState() });
     expect(idle.time).toBe(0); // statik mod: poz uygulanır, zaman ilerlemez
+
+    // Statik modda (reduced-motion) ölüm geçişi beklemeden uygulanır: Death tam ağırlıkta, son pozda (review M-1)
+    viewport.syncRenderedFrame([{ ...blue, alive: false, health: 0 }], null, {
+      localPlayerId: null,
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+    });
+    const rig = viewport.graph.getAvatarRig('p-blue')!;
+    const death = rig.getAction('Death')!;
+    expect(rig.getClip()).toBe('Death');
+    expect(death.getEffectiveWeight()).toBe(1);
+    expect(death.time).toBeCloseTo(death.getClip().duration, 6);
+    expect(idle.isRunning()).toBe(false);
+    expect(viewport.graph.getPlayerMesh('p-blue')!.visible).toBe(true);
     viewport.dispose();
 
     // shadowMap olmayan renderer çökmeden çalışır

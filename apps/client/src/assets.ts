@@ -244,6 +244,8 @@ export type AssetProgressListener = (percent: number) => void;
  */
 export class AssetLibrary {
   private readonly done = new Map<string, LoadedAsset>();
+  private readonly entryPromises = new Map<string, Promise<LoadedAsset>>();
+  private generation = 0;
   private inFlight: Promise<AssetBundle> | null = null;
   private bundle: AssetBundle | null = null;
   private readonly totalBytes: number;
@@ -279,26 +281,23 @@ export class AssetLibrary {
     }
     if (this.inFlight) return this.inFlight;
 
-    onProgress?.(this.getProgress());
+    // Çalışma başına nesil: reddedilmiş (veya yerine yenisi başlamış) bir çalışma, hâlâ inen
+    // asset'ler bitse bile ilerleme bildirmez — hata ekranı ezilmez (review round 1 H-1).
+    const generation = ++this.generation;
+    let failed = false;
+    const report = () => {
+      if (!failed && generation === this.generation) onProgress?.(this.getProgress());
+    };
+    report();
     const pending = this.manifest.filter((entry) => !this.done.has(entry.id));
-    const run = Promise.all(
-      pending.map(async (entry) => {
-        let asset: LoadedAsset;
-        try {
-          asset = await this.loadEntry(entry);
-        } catch (err) {
-          throw new AssetLoadError(entry.id, entry.label, err);
-        }
-        this.done.set(entry.id, asset);
-        onProgress?.(this.getProgress());
-      }),
-    ).then(
+    const run = Promise.all(pending.map((entry) => this.entryPromise(entry).then(report))).then(
       () => {
         this.bundle = new AssetBundle(new Map(this.done));
         this.inFlight = null;
         return this.bundle;
       },
       (err: unknown) => {
+        failed = true;
         this.inFlight = null;
         throw err instanceof AssetLoadError
           ? err
@@ -307,6 +306,27 @@ export class AssetLibrary {
     );
     this.inFlight = run;
     return run;
+  }
+
+  /**
+   * Giriş başına tek indirme sözü: yeniden denemede hâlâ inen asset yeniden istenmez; başarıyla
+   * inen asset önbelleğe girer, başarısız olanın sözü düşer (yeniden denenebilir).
+   */
+  private entryPromise(entry: AssetEntry): Promise<LoadedAsset> {
+    const existing = this.entryPromises.get(entry.id);
+    if (existing) return existing;
+    const promise = this.loadEntry(entry).then(
+      (asset) => {
+        this.done.set(entry.id, asset);
+        return asset;
+      },
+      (err: unknown) => {
+        this.entryPromises.delete(entry.id);
+        throw new AssetLoadError(entry.id, entry.label, err);
+      },
+    );
+    this.entryPromises.set(entry.id, promise);
+    return promise;
   }
 
   private loadEntry(entry: AssetEntry): Promise<LoadedAsset> {
