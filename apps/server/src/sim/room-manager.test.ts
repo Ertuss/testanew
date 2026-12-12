@@ -305,12 +305,33 @@ describe('RoomManager authoritative combat loop (Spec 0002 AC-1..AC-6)', () => {
       weapon: 'AK-47',
     });
 
-    // Dead player cannot shoot or move
+    // Dead player cannot shoot or move, and shooting a dead body adds no score/kill-feed (L-2 / AC-5)
+    const deadPosBefore = { ...deadB1.position };
+    manager.setPlayerInput('b1', {
+      moveForward: 1,
+      moveRight: 1,
+      yawRad: DEFAULT_TEAM_YAW.blue,
+      pitchRad: 0,
+    });
     const deadShoot = manager.handleShoot('b1', now + 200);
     expect(deadShoot.ok && deadShoot.value.fired).toBe(false);
 
-    // Before 3000 ms -> still dead
-    now += RESPAWN_DELAY_MS - 100;
+    // Shooting dead b1 again does not register a hit or increment score/kill-feed
+    now += 500;
+    manager.tick(now);
+    expect(manager.getRoomForSession('b1')?.players.find((p) => p.id === 'b1')?.position).toEqual(
+      deadPosBefore,
+    );
+    const rehitDead = manager.handleShoot('r1', now);
+    expect(rehitDead.ok && rehitDead.value.fired).toBe(true);
+    if (rehitDead.ok) {
+      expect(rehitDead.value.hit).toBeNull();
+    }
+    expect(manager.getRoomForSession('r1')?.scores).toEqual({ red: 1, blue: 0 });
+    expect(manager.getRoomForSession('r1')?.killFeed).toHaveLength(1);
+
+    // Before 3000 ms -> still dead (500 ms already elapsed above; advance remaining - 100 ms)
+    now += RESPAWN_DELAY_MS - 600;
     manager.tick(now);
     expect(manager.getRoomForSession('b1')?.players.find((p) => p.id === 'b1')?.alive).toBe(false);
 
@@ -322,6 +343,48 @@ describe('RoomManager authoritative combat loop (Spec 0002 AC-1..AC-6)', () => {
     expect(respawnedB1.alive).toBe(true);
     expect(respawnedB1.health).toBe(100);
     expect(respawnedB1.ammo).toBe(30);
+  });
+
+  it('deflects server combat ray during sustained AK-47 burst and deals 29 M4 damage (L-2 / AC-3, AC-4)', () => {
+    let now = 35_000;
+    const manager = new RoomManager({ rng: createDeterministicRng(), clock: () => now });
+    const c = manager.createRoom('r1', 'Kirmizi');
+    if (!c.ok) throw new Error('expected create ok');
+    manager.joinRoom('b1', c.value.room.roomCode, 'Mavi');
+
+    // Move both r1 and b1 north into unobstructed corridor z ~ -8.2 (distance 28 m)
+    manager.setPlayerInput('r1', { moveForward: 0, moveRight: -1, yawRad: DEFAULT_TEAM_YAW.red, pitchRad: 0 });
+    manager.setPlayerInput('b1', { moveForward: 0, moveRight: 1, yawRad: DEFAULT_TEAM_YAW.blue, pitchRad: 0 });
+    for (let i = 0; i < 7; i += 1) {
+      now += 50;
+      manager.tick(now);
+    }
+    manager.setPlayerInput('r1', { moveForward: 0, moveRight: 0, yawRad: DEFAULT_TEAM_YAW.red, pitchRad: 0 });
+    manager.setPlayerInput('b1', { moveForward: 0, moveRight: 0, yawRad: DEFAULT_TEAM_YAW.blue, pitchRad: 0 });
+
+    // M4 (blue) single aimed shot hits r1 for exact 29 damage
+    const m4Shot = manager.handleShoot('b1', now);
+    expect(m4Shot.ok && m4Shot.value.fired).toBe(true);
+    if (m4Shot.ok) {
+      expect(m4Shot.value.hit?.targetId).toBe('r1');
+      expect(m4Shot.value.hit?.damage).toBe(29);
+    }
+    expect(manager.getRoomForSession('r1')?.players.find((p) => p.id === 'r1')?.health).toBe(71);
+
+    // AK-47 (red) rapid burst at 28 m without recoil recovery:
+    // Shot 1 (pitch=0) hits b1; Shot 2 (pitch=+0.032 rad -> +0.9 m at 28 m, above 1.84 m head) misses!
+    const ak1 = manager.handleShoot('r1', now);
+    expect(ak1.ok && ak1.value.fired).toBe(true);
+    if (ak1.ok) {
+      expect(ak1.value.hit?.targetId).toBe('b1');
+    }
+
+    now += WEAPON_POOL['AK-47'].fireIntervalMs;
+    const ak2 = manager.handleShoot('r1', now);
+    expect(ak2.ok && ak2.value.fired).toBe(true);
+    if (ak2.ok) {
+      expect(ak2.value.hit).toBeNull(); // Deflected upward over b1's hitbox by AK-47 recoil
+    }
   });
 
   it('ends match at 30 team score, freezes combat, and resets match after 5000 ms (AC-6)', () => {
