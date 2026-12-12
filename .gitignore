@@ -19,3 +19,9 @@ Thumbs.db
 extensions/vscode/node_modules/
 extensions/vscode/out/
 extensions/vscode/*.vsix
+
+# Project build & dependencies
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
