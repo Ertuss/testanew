@@ -112,4 +112,44 @@ describe('protocol boundary validation (docs/security.md)', () => {
       expect(malformed.error.code).toBe('INVALID_MESSAGE');
     }
   });
+
+  it('validates combat messages, clamps axes, rejects non-finite numbers and spoofed authority fields (AC-9)', () => {
+    const validInput = parseClientMessage(
+      JSON.stringify({ type: 'player_input', moveForward: 5, moveRight: -5, yawRad: 0.5, pitchRad: 3 }),
+    );
+    expect(validInput.ok).toBe(true);
+    if (validInput.ok && validInput.value.type === 'player_input') {
+      expect(validInput.value.moveForward).toBe(1);
+      expect(validInput.value.moveRight).toBe(-1);
+      expect(validInput.value.pitchRad).toBeLessThan(Math.PI / 2);
+    }
+
+    expect(parseClientMessage(JSON.stringify({ type: 'shoot' }))).toEqual({
+      ok: true,
+      value: { type: 'shoot' },
+    });
+    expect(parseClientMessage(JSON.stringify({ type: 'reload' }))).toEqual({
+      ok: true,
+      value: { type: 'reload' },
+    });
+
+    // Non-finite numbers rejected (JSON.stringify turns NaN/Infinity into null)
+    const badInput = parseClientMessage(
+      JSON.stringify({ type: 'player_input', moveForward: null, moveRight: 0, yawRad: 0, pitchRad: 0 }),
+    );
+    expect(badInput.ok).toBe(false);
+
+    // Spoofed health/damage/score fields rejected at boundary
+    for (const spoof of [
+      { type: 'shoot', damage: 999 },
+      { type: 'player_input', moveForward: 0, moveRight: 0, yawRad: 0, pitchRad: 0, health: 100 },
+      { type: 'create_room', nickname: 'Hacker', score: 30 },
+    ]) {
+      const res = parseClientMessage(JSON.stringify(spoof));
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe('INVALID_MESSAGE');
+      }
+    }
+  });
 });

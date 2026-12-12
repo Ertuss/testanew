@@ -14,7 +14,7 @@
 - Language: **TypeScript 5.x** (`strict: true`, `noUncheckedIndexedAccess: true`)
 - Client 3D / build: **Three.js 0.17x** (WebGL2) + **Vite 6.x** + saf TypeScript/HTML/CSS HUD
 - Server network: **ws 8.x** (Node.js yetkili WebSocket sunucusu)
-- Test & lint: **Vitest 3.x** (`jsdom` bileşen testleri dahil) + **ESLint 9.x**
+- Test & lint: **Vitest 5.x** (`jsdom` bileşen testleri dahil) + **ESLint 9.x**
 
 ## Naming
 - Dosyalar: `kebab-case.ts` (birim/bileşen testleri `*.test.ts`, WebSocket entegrasyon testleri `*.integration.test.ts`).
