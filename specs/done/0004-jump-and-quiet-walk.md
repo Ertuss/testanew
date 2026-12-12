@@ -1,6 +1,6 @@
 # Spec 0004 — jump-and-quiet-walk
 
-- Status: In progress
+- Status: Shipped
 - Mode: lite
 - Plan: `specs/plans/0004-plan.md`
 - Self-critique: done
@@ -46,22 +46,22 @@ Oyuncular şu an zıplayamıyor ve her zaman aynı hızda, sesli adımlarla yür
 - **Split:** proposed 0004 (zıplama + alçak kasalar + iniş sesi) and 0005 (sessiz yürüme + uzak adım sesleri); kept as one — Ertuss, ikisi aynı hareket ve ses altyapısına dokunuyor ve 9 kriter sınırın altında.
 
 ## Acceptance criteria
-- [ ] AC-1 — **Zıplama tetikleyicisi:** Hayatta, `playing` ve yerde (zemin veya kasa üstü) olan oyuncu `Space`'e basınca zıplar; havadayken, ölüyken, `paused` ya da `match_end` durumunda `Space` zıplama başlatmaz `Space` basılı tutmak yalnızca bir zıplama başlatır (yeniden zıplamak için bırakıp basmak gerekir) ve tuş tekrarı (`event.repeat`) ek zıplama tetiklemez.
-- [ ] AC-2 — **Yer çekimli dikey hareket:** Zıplamada dikey hız sabit yer çekimiyle değişir (yükselişte azalır, tepe sonrası düşüşte artar; sabit hızlı doğrusal hareket değildir); tepe yüksekliği yerden `1,0 m ± 0,05 m` olur ve oyuncu düz zeminde kalkış yüksekliğine geri iner.
-- [ ] AC-3 — **Havada momentum ve çarpışma:** Kalkıştaki yatay hız havada korunur; havada girilen hareket tuşları yatay hızı yerdeki ivmenin yaklaşık `%15`'i kadar etkiler (aynı sürede yerde ulaşılacak hız değişiminin `%15 ± %3`'ü); havadayken duvar ve siperlerle yatay çarpışma uygulanır.
-- [ ] AC-4 — **Alçak kasalar:** Haritada üstüne zıplanıp durulabilen alçak kasalar (`0,9–1,0 m`) bulunur; oyuncu kasanın üstünde durur ve yürür, kenardan yürüdüğünde yer çekimiyle düşer; `1,8 m` ve üstü siperlerin üstüne zıplanarak çıkılamaz. Yeni kasalar her iki takımın doğma noktasını ve mevcut doğma güvenliğini engellemez.
-- [ ] AC-5 — **Sunucu yetkisi, görünürlük ve isabet:** Oyuncunun yüksekliği sunucu durumunda bulunur; diğer oyuncular zıplayan oyuncuyu yumuşakça yükselip alçalırken görür; havadaki veya kasa üstündeki oyuncuya atış gerçek yüksekliğinde isabet eder (eski yerdeki konumuna isabet etmez); yerel kamera zıplamaya sunucu paketini beklemeden tepki verir.
-- [ ] AC-6 — **İniş sesi:** En az `0,3 m` düşüşten sonra zemine ya da kasa üstüne inişte iniş sesi bir kez çalar, daha kısa düşüşte çalmaz; diğer oyuncular bu sesi mesafeye göre kısılmış duyar; ses dosyası yüklenemezse oyun çökmeden sessiz devam eder.
-- [ ] AC-7 — **Shift ile sessiz yürüme:** Yerde `Shift` basılı tutulurken yatay hız `3,25 m/s` olur ve adım sesi ne yerel oyuncuda ne diğer oyuncularda çalar; `Shift` bırakılınca hız `6,5 m/s`'ye ve adım sesleri normale döner.
-- [ ] AC-8 — **Diğer oyuncuların adım sesleri:** Normal yürüyen diğer oyuncuların adım sesleri mesafeye göre kısılarak duyulur; dinleyen oyuncu ölüyken, `paused` veya `match_end` durumundayken adım ve iniş sesleri çalmaz; sessize alma, `0%` ses düzeyi, `?testMode=1` ve `prefers-reduced-motion` altında hiç ses üretilmez.
-- [ ] AC-9 — **Kontrol listesi:** `paused` ekranında `Space` (Zıpla) ve `Shift` (Sessiz yürü) kontrollerini gösteren okunabilir bir metin bulunur; mevcut `paused` kontrolleri ve `Tab` odak sırası bozulmaz.
+- [x] AC-1 — **Zıplama tetikleyicisi:** Hayatta, `playing` ve yerde (zemin veya kasa üstü) olan oyuncu `Space`'e basınca zıplar; havadayken, ölüyken, `paused` ya da `match_end` durumunda `Space` zıplama başlatmaz `Space` basılı tutmak yalnızca bir zıplama başlatır (yeniden zıplamak için bırakıp basmak gerekir) ve tuş tekrarı (`event.repeat`) ek zıplama tetiklemez.
+- [x] AC-2 — **Yer çekimli dikey hareket:** Zıplamada dikey hız sabit yer çekimiyle değişir (yükselişte azalır, tepe sonrası düşüşte artar; sabit hızlı doğrusal hareket değildir); tepe yüksekliği yerden `1,0 m ± 0,05 m` olur ve oyuncu düz zeminde kalkış yüksekliğine geri iner.
+- [x] AC-3 — **Havada momentum ve çarpışma:** Kalkıştaki yatay hız havada korunur; havada girilen hareket tuşları yatay hızı yerdeki ivmenin yaklaşık `%15`'i kadar etkiler (aynı sürede yerde ulaşılacak hız değişiminin `%15 ± %3`'ü); havadayken duvar ve siperlerle yatay çarpışma uygulanır.
+- [x] AC-4 — **Alçak kasalar:** Haritada üstüne zıplanıp durulabilen alçak kasalar (`0,9–1,0 m`) bulunur; oyuncu kasanın üstünde durur ve yürür, kenardan yürüdüğünde yer çekimiyle düşer; `1,8 m` ve üstü siperlerin üstüne zıplanarak çıkılamaz. Yeni kasalar her iki takımın doğma noktasını ve mevcut doğma güvenliğini engellemez.
+- [x] AC-5 — **Sunucu yetkisi, görünürlük ve isabet:** Oyuncunun yüksekliği sunucu durumunda bulunur; diğer oyuncular zıplayan oyuncuyu yumuşakça yükselip alçalırken görür; havadaki veya kasa üstündeki oyuncuya atış gerçek yüksekliğinde isabet eder (eski yerdeki konumuna isabet etmez); yerel kamera zıplamaya sunucu paketini beklemeden tepki verir.
+- [x] AC-6 — **İniş sesi:** En az `0,3 m` düşüşten sonra zemine ya da kasa üstüne inişte iniş sesi bir kez çalar, daha kısa düşüşte çalmaz; diğer oyuncular bu sesi mesafeye göre kısılmış duyar; ses dosyası yüklenemezse oyun çökmeden sessiz devam eder.
+- [x] AC-7 — **Shift ile sessiz yürüme:** Yerde `Shift` basılı tutulurken yatay hız `3,25 m/s` olur ve adım sesi ne yerel oyuncuda ne diğer oyuncularda çalar; `Shift` bırakılınca hız `6,5 m/s`'ye ve adım sesleri normale döner.
+- [x] AC-8 — **Diğer oyuncuların adım sesleri:** Normal yürüyen diğer oyuncuların adım sesleri mesafeye göre kısılarak duyulur; dinleyen oyuncu ölüyken, `paused` veya `match_end` durumundayken adım ve iniş sesleri çalmaz; sessize alma, `0%` ses düzeyi, `?testMode=1` ve `prefers-reduced-motion` altında hiç ses üretilmez.
+- [x] AC-9 — **Kontrol listesi:** `paused` ekranında `Space` (Zıpla) ve `Shift` (Sessiz yürü) kontrollerini gösteren okunabilir bir metin bulunur; mevcut `paused` kontrolleri ve `Tab` odak sırası bozulmaz.
 
 ## Definition of Done
-- [ ] Every acceptance criterion mapped to proof (test or reproducible observation)
-- [ ] `scripts/check` green
-- [ ] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
-- [ ] Docs / ADRs updated if behavior or architecture changed
-- [ ] Spec moved to `specs/done/` (it becomes immutable there)
+- [x] Every acceptance criterion mapped to proof (test or reproducible observation)
+- [x] `scripts/check` green
+- [x] Independent review done; real findings fixed, noise rejected with written rationale, deferred ones in `specs/backlog.md`
+- [x] Docs / ADRs updated if behavior or architecture changed
+- [x] Spec moved to `specs/done/` (it becomes immutable there)
 
 ## Scorecard (fill at ship — honest numbers make the process improvable)
 | Metric | Value |
