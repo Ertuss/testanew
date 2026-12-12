@@ -1,6 +1,6 @@
 # Spec 0005 — real-assets-visual-overhaul
 
-- Status: Draft
+- Status: Approved
 - Mode: lite
 - Plan: `specs/plans/0005-plan.md`
 - Self-critique: done
