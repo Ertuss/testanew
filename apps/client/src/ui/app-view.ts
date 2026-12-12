@@ -199,7 +199,8 @@ export class AppView {
     leaveBtn.type = 'button';
     leaveBtn.id = 'leave-room-btn';
     leaveBtn.className = 'danger';
-    leaveBtn.textContent = 'Odadan Ayrıl';
+    leaveBtn.textContent = state.isLeaving ? 'Ayrılınıyor…' : 'Odadan Ayrıl';
+    leaveBtn.disabled = state.isLeaving;
     leaveBtn.addEventListener('click', () => {
       this.store.leaveRoom();
     });

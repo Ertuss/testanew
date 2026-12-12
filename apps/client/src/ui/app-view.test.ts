@@ -287,9 +287,45 @@ describe('AppView lobby & HUD states (AC-1..AC-6, AC-8, AC-9)', () => {
     });
 
     root.querySelector<HTMLButtonElement>('#leave-room-btn')!.click();
-    expect(transport.sent[transport.sent.length - 1]).toEqual({ type: 'leave_room' });
+    // Second rapid click while leaving is ignored and button is disabled (M-3)
+    expect(root.querySelector<HTMLButtonElement>('#leave-room-btn')?.disabled).toBe(true);
+    store.leaveRoom();
+    expect(transport.sent.filter((m) => m.type === 'leave_room')).toHaveLength(1);
 
     transport.emitMessage({ type: 'room_left' });
     expect(root.querySelector('.lobby-screen')).not.toBeNull();
+  });
+
+  it('disconnects transport on in-room server error so client never gets stuck in ALREADY_IN_ROOM (M-3)', async () => {
+    await store.createRoom('Oyuncu1');
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: {
+        roomCode: 'SYNC44',
+        maxPlayers: 10,
+        players: [
+          {
+            id: 'p-1',
+            nickname: 'Oyuncu1',
+            team: 'red',
+            weapon: 'AK-47',
+            health: 100,
+            position: { x: -14, y: 0, z: -6 },
+          },
+        ],
+      },
+    });
+
+    const disconnectsBefore = transport.disconnectedCount;
+    transport.emitMessage({
+      type: 'error',
+      code: 'RATE_LIMITED',
+      message: ERROR_MESSAGES_TR.RATE_LIMITED,
+    });
+
+    expect(transport.disconnectedCount).toBe(disconnectsBefore + 1);
+    expect(root.querySelector('.lobby-screen')).not.toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(ERROR_MESSAGES_TR.RATE_LIMITED);
   });
 });

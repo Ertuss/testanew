@@ -18,6 +18,7 @@ export interface AppState {
   readonly room: RoomSnapshot | null;
   readonly errorMessage: string | null;
   readonly lastAction: LastAction | null;
+  readonly isLeaving: boolean;
 }
 
 export type StateListener = (state: AppState) => void;
@@ -29,6 +30,7 @@ export class AppStateStore {
     room: null,
     errorMessage: null,
     lastAction: null,
+    isLeaving: false,
   };
 
   private readonly listeners = new Set<StateListener>();
@@ -61,6 +63,7 @@ export class AppStateStore {
         room: null,
         errorMessage: nick.error.message,
         lastAction: null,
+        isLeaving: false,
       });
       return;
     }
@@ -72,6 +75,7 @@ export class AppStateStore {
       room: null,
       errorMessage: null,
       lastAction: action,
+      isLeaving: false,
     });
 
     try {
@@ -84,6 +88,7 @@ export class AppStateStore {
         room: null,
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
         lastAction: action,
+        isLeaving: false,
       });
     }
   }
@@ -97,6 +102,7 @@ export class AppStateStore {
         room: null,
         errorMessage: nick.error.message,
         lastAction: null,
+        isLeaving: false,
       });
       return;
     }
@@ -114,6 +120,7 @@ export class AppStateStore {
       room: null,
       errorMessage: null,
       lastAction: action,
+      isLeaving: false,
     });
 
     try {
@@ -130,12 +137,17 @@ export class AppStateStore {
         room: null,
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
         lastAction: action,
+        isLeaving: false,
       });
     }
   }
 
   leaveRoom(): void {
     if (this.state.status === 'success') {
+      if (this.state.isLeaving) {
+        return;
+      }
+      this.setState({ ...this.state, isLeaving: true });
       try {
         this.transport.send({ type: 'leave_room' });
       } catch {
@@ -154,6 +166,7 @@ export class AppStateStore {
       room: null,
       errorMessage: null,
       lastAction: null,
+      isLeaving: false,
     });
   }
 
@@ -185,6 +198,7 @@ export class AppStateStore {
           playerId: msg.playerId,
           room: msg.room,
           errorMessage: null,
+          isLeaving: false,
         });
         break;
       case 'room_state':
@@ -202,15 +216,21 @@ export class AppStateStore {
           room: null,
           errorMessage: null,
           lastAction: null,
+          isLeaving: false,
         });
         break;
       case 'error':
+        // Aktif odadayken sunucu hatası gelirse soketi kapatarak sunucu oturumuyla uyumsuzluk (ALREADY_IN_ROOM) önlenir.
+        if (this.state.status === 'success') {
+          this.transport.disconnect();
+        }
         this.setState({
           ...this.state,
           status: 'error',
           playerId: null,
           room: null,
           errorMessage: msg.message,
+          isLeaving: false,
         });
         break;
     }
@@ -222,6 +242,7 @@ export class AppStateStore {
         ...this.state,
         status: 'disconnected',
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
+        isLeaving: false,
       });
     } else if (this.state.status === 'loading') {
       this.setState({
@@ -230,6 +251,7 @@ export class AppStateStore {
         playerId: null,
         room: null,
         errorMessage: ERROR_MESSAGES_TR.CONNECTION_ERROR,
+        isLeaving: false,
       });
     }
   }
