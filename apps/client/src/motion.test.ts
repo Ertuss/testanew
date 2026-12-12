@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_TEAM_YAW, type PlayerSnapshot } from '@fps/shared';
+import {
+  ARENA_HALF_WIDTH,
+  DEFAULT_TEAM_YAW,
+  PLAYER_RADIUS,
+  resolveMovement,
+  type PlayerSnapshot,
+  type Vec3,
+} from '@fps/shared';
 import {
   canLocalPlayerMove,
   classifyPing,
@@ -88,7 +95,7 @@ describe('FramePacer & classifyPing (AC-1)', () => {
 });
 
 describe('LocalMotionPredictor (AC-2, AC-6)', () => {
-  it('predicts WASD movement immediately with obstacle collision, reconciles small drift, snaps on respawn, and emits footsteps', () => {
+  it('predicts WASD movement immediately, reconciles small drift, snaps on respawn, and emits footsteps', () => {
     const predictor = new LocalMotionPredictor();
     predictor.syncFromServer({ x: -14, y: 0, z: -8 }, true);
 
@@ -176,6 +183,25 @@ describe('RemotePlayerInterpolator distance snap (VERIFY L-2, AC-3)', () => {
     const afterStep = interpolator.applyToPlayers([makeRemote('enemy', 14.9, 0, 0.5)], 'self')[0]!;
     expect(afterStep.position.x).toBeGreaterThan(12);
     expect(afterStep.position.x).toBeLessThan(14.9);
+  });
+});
+
+describe('LocalMotionPredictor shared collision (VERIFY L-3, AC-2)', () => {
+  it('stops predicted movement at the arena wall exactly as the shared resolveMovement does', () => {
+    const predictor = new LocalMotionPredictor();
+    const start: Vec3 = { x: -16, y: 0, z: -8 };
+    predictor.syncFromServer(start, true);
+    const input = { moveForward: -1, moveRight: 0, yawRad: DEFAULT_TEAM_YAW.red };
+
+    // 1 saniye geri yürü: çarpışma olmasa ~6,5 m (x ~ -22,5) giderdi
+    let reference = start;
+    for (let i = 0; i < 120; i += 1) {
+      predictor.step(input, 1 / 120, true);
+      reference = resolveMovement(reference, input, 1 / 120);
+    }
+    const pos = predictor.getPosition()!;
+    expect(pos.x).toBeCloseTo(-(ARENA_HALF_WIDTH - PLAYER_RADIUS), 6);
+    expect(pos).toEqual(reference);
   });
 });
 
