@@ -18,8 +18,8 @@ class TestClient {
     });
   }
 
-  static async connect(url: string): Promise<TestClient> {
-    const ws = new WebSocket(url);
+  static async connect(url: string, headers?: Record<string, string>): Promise<TestClient> {
+    const ws = headers ? new WebSocket(url, { headers }) : new WebSocket(url);
     await new Promise<void>((resolve, reject) => {
       ws.once('open', () => resolve());
       ws.once('error', (err) => reject(err));
@@ -210,5 +210,61 @@ describe('WebSocket room integration (AC-3, AC-4, AC-5, AC-6, AC-8, AC-9)', () =
     const p3 = await connectClient(server.url);
     p3.send({ type: 'join_room', roomCode: code, nickname: 'Ucuncu' });
     expect(await p3.nextMessage()).toMatchObject({ type: 'error', code: 'ROOM_NOT_FOUND' });
+  });
+
+  it('enforces per-IP message and room-create rate limits across reconnects (M-1 / docs/security.md)', async () => {
+    server = await startGameServer({
+      port: 0,
+      maxMessagesPerWindow: 4,
+      maxRoomCreatesPerWindow: 2,
+      rateWindowMs: 10_000,
+    });
+
+    // Create 2 rooms from same IP, then 3rd create_room hits per-IP room-create limit even on new socket
+    const c1 = await connectClient(server.url);
+    c1.send({ type: 'create_room', nickname: 'Oda1' });
+    expect((await c1.nextMessage()).type).toBe('room_joined');
+    await c1.close();
+
+    const c2 = await connectClient(server.url);
+    c2.send({ type: 'create_room', nickname: 'Oda2' });
+    expect((await c2.nextMessage()).type).toBe('room_joined');
+    await c2.close();
+
+    const c3 = await connectClient(server.url);
+    c3.send({ type: 'create_room', nickname: 'Oda3' });
+    expect(await c3.nextMessage()).toMatchObject({ type: 'error', code: 'RATE_LIMITED' });
+
+    // 4th message on same IP succeeds (leave_room -> NOT_IN_ROOM), 5th hits per-IP message limit
+    c3.send({ type: 'leave_room' });
+    expect(await c3.nextMessage()).toMatchObject({ type: 'error', code: 'NOT_IN_ROOM' });
+
+    const c4 = await connectClient(server.url);
+    c4.send({ type: 'leave_room' });
+    expect(await c4.nextMessage()).toMatchObject({ type: 'error', code: 'RATE_LIMITED' });
+  });
+
+  it('enforces per-IP concurrent connection limit (429) and allowedOrigins (403) (M-1 / docs/security.md)', async () => {
+    server = await startGameServer({
+      port: 0,
+      maxConnectionsPerIp: 2,
+      allowedOrigins: ['https://allowed.example'],
+    });
+
+    // Disallowed origin rejected with 403
+    await expect(
+      TestClient.connect(server.url, { Origin: 'https://evil.example' }),
+    ).rejects.toThrow(/403/);
+
+    // Allowed origin succeeds up to maxConnectionsPerIp = 2
+    const ok1 = await TestClient.connect(server.url, { Origin: 'https://allowed.example' });
+    openClients.push(ok1);
+    const ok2 = await TestClient.connect(server.url, { Origin: 'https://allowed.example' });
+    openClients.push(ok2);
+
+    // 3rd concurrent connection from same IP rejected with 429
+    await expect(
+      TestClient.connect(server.url, { Origin: 'https://allowed.example' }),
+    ).rejects.toThrow(/429/);
   });
 });

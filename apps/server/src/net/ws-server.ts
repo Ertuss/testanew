@@ -15,6 +15,7 @@ export interface GameServerOptions {
   readonly allowedOrigins?: readonly string[];
   readonly maxConnectionsPerIp?: number;
   readonly maxMessagesPerWindow?: number;
+  readonly maxRoomCreatesPerWindow?: number;
   readonly rateWindowMs?: number;
   readonly roomManager?: RoomManager;
 }
@@ -25,9 +26,38 @@ export interface RunningGameServer {
   close(): Promise<void>;
 }
 
-interface SessionRateState {
+interface RateBucket {
   windowStartMs: number;
   count: number;
+}
+
+class IpRateLimiter {
+  private readonly buckets = new Map<string, RateBucket>();
+
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs: number,
+  ) {}
+
+  consume(ip: string, nowMs: number): boolean {
+    this.pruneIfNeeded(nowMs);
+    const existing = this.buckets.get(ip);
+    if (!existing || nowMs - existing.windowStartMs >= this.windowMs) {
+      this.buckets.set(ip, { windowStartMs: nowMs, count: 1 });
+      return 1 <= this.limit;
+    }
+    existing.count += 1;
+    return existing.count <= this.limit;
+  }
+
+  private pruneIfNeeded(nowMs: number): void {
+    if (this.buckets.size < 256) return;
+    for (const [key, bucket] of this.buckets.entries()) {
+      if (nowMs - bucket.windowStartMs >= this.windowMs) {
+        this.buckets.delete(key);
+      }
+    }
+  }
 }
 
 function rawDataToString(data: RawData): string {
@@ -50,13 +80,16 @@ function sendJson(ws: WebSocket, msg: ServerMessage): void {
 export async function startGameServer(options: GameServerOptions): Promise<RunningGameServer> {
   const host = options.host ?? '127.0.0.1';
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? 25;
-  const maxMessagesPerWindow = options.maxMessagesPerWindow ?? 60;
+  const maxMessagesPerWindow = options.maxMessagesPerWindow ?? 120;
+  const maxRoomCreatesPerWindow = options.maxRoomCreatesPerWindow ?? 10;
   const rateWindowMs = options.rateWindowMs ?? 10_000;
   const allowedOrigins = options.allowedOrigins ?? [];
   const roomManager = options.roomManager ?? new RoomManager();
 
   const sessions = new Map<string, WebSocket>();
   const ipCounts = new Map<string, number>();
+  const ipMessageLimiter = new IpRateLimiter(maxMessagesPerWindow, rateWindowMs);
+  const ipRoomCreateLimiter = new IpRateLimiter(maxRoomCreatesPerWindow, rateWindowMs);
 
   const wss = new WebSocketServer({
     host,
@@ -95,8 +128,6 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     const sessionId = crypto.randomUUID();
     sessions.set(sessionId, ws);
 
-    const rate: SessionRateState = { windowStartMs: Date.now(), count: 0 };
-
     const cleanupSession = () => {
       if (!sessions.has(sessionId)) {
         return;
@@ -120,12 +151,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
 
     ws.on('message', (raw: RawData) => {
       const now = Date.now();
-      if (now - rate.windowStartMs >= rateWindowMs) {
-        rate.windowStartMs = now;
-        rate.count = 0;
-      }
-      rate.count += 1;
-      if (rate.count > maxMessagesPerWindow) {
+      if (!ipMessageLimiter.consume(ip, now)) {
         const errObj = domainError('RATE_LIMITED');
         sendJson(ws, { type: 'error', code: errObj.code, message: errObj.message });
         return;
@@ -139,6 +165,11 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
 
       const msg = parsed.value;
       if (msg.type === 'create_room') {
+        if (!ipRoomCreateLimiter.consume(ip, now)) {
+          const errObj = domainError('RATE_LIMITED');
+          sendJson(ws, { type: 'error', code: errObj.code, message: errObj.message });
+          return;
+        }
         const created = roomManager.createRoom(sessionId, msg.nickname);
         if (!created.ok) {
           sendJson(ws, {
