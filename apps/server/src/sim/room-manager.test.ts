@@ -393,11 +393,18 @@ describe('RoomManager authoritative combat loop (Spec 0002 AC-1..AC-6)', () => {
     const frozenShot = manager.handleShoot('r1', now + 500);
     expect(frozenShot.ok && frozenShot.value.fired).toBe(false);
 
-    // Advance 5000 ms -> match resets cleanly
+    // Advance 5000 ms -> countdown ticks emit at each second (4, 3, 2, 1) and match resets cleanly (M-1)
+    const countdownTicks: number[] = [];
     for (let t = 0; t < MATCH_RESET_DELAY_MS; t += 100) {
       now += 100;
-      manager.tick(now);
+      const updates = manager.tick(now);
+      for (const u of updates) {
+        if (u.room.matchStatus === 'match_end' && u.room.matchResetAtMs !== null) {
+          countdownTicks.push(Math.ceil((u.room.matchResetAtMs - u.room.serverTimeMs) / 1000));
+        }
+      }
     }
+    expect(countdownTicks).toEqual([4, 3, 2, 1]);
 
     const resetSnap = manager.getRoomForSession('r1')!;
     expect(resetSnap.matchStatus).toBe('active');

@@ -43,6 +43,7 @@ interface InternalPlayer {
   health: number;
   alive: boolean;
   respawnAtMs: number | null;
+  lastRespawnCountdownSec: number | null;
   position: Vec3;
   yawRad: number;
   pitchRad: number;
@@ -66,6 +67,7 @@ interface InternalRoom {
   matchStatus: MatchStatus;
   winnerTeam: Team | null;
   matchResetAtMs: number | null;
+  lastMatchCountdownSec: number | null;
   killFeed: KillFeedEntry[];
   nextKillId: number;
   dirty: boolean;
@@ -163,6 +165,7 @@ export class RoomManager {
       matchStatus: 'active',
       winnerTeam: null,
       matchResetAtMs: null,
+      lastMatchCountdownSec: null,
       killFeed: [],
       nextKillId: 1,
       dirty: false,
@@ -355,6 +358,7 @@ export class RoomManager {
         if (eliminated) {
           target.alive = false;
           target.respawnAtMs = nowMs + RESPAWN_DELAY_MS;
+          target.lastRespawnCountdownSec = Math.ceil(RESPAWN_DELAY_MS / 1000);
           target.moveForward = 0;
           target.moveRight = 0;
           target.reloading = false;
@@ -383,6 +387,7 @@ export class RoomManager {
             room.matchStatus = 'match_end';
             room.winnerTeam = player.team;
             room.matchResetAtMs = nowMs + MATCH_RESET_DELAY_MS;
+            room.lastMatchCountdownSec = Math.ceil(MATCH_RESET_DELAY_MS / 1000);
             for (const p of room.players.values()) {
               p.moveForward = 0;
               p.moveRight = 0;
@@ -453,27 +458,44 @@ export class RoomManager {
       room.dirty = false;
 
       if (room.matchStatus === 'match_end') {
-        if (room.matchResetAtMs !== null && nowMs >= room.matchResetAtMs) {
-          this.resetMatch(room);
-          changed = true;
+        if (room.matchResetAtMs !== null) {
+          if (nowMs >= room.matchResetAtMs) {
+            this.resetMatch(room);
+            changed = true;
+          } else {
+            const sec = Math.max(0, Math.ceil((room.matchResetAtMs - nowMs) / 1000));
+            if (sec !== room.lastMatchCountdownSec) {
+              room.lastMatchCountdownSec = sec;
+              changed = true;
+            }
+          }
         }
       } else {
         for (const player of room.players.values()) {
           const weapon = getTeamWeapon(player.team);
 
-          // BR-5: 3000 ms sonra yeniden doğma
-          if (!player.alive && player.respawnAtMs !== null && nowMs >= player.respawnAtMs) {
-            player.alive = true;
-            player.health = INITIAL_HEALTH;
-            player.respawnAtMs = null;
-            player.ammo = weapon.magazineSize;
-            player.reloading = false;
-            player.reloadEndAtMs = null;
-            player.recoil = createRecoilState();
-            player.position = getSpawnPoint(player.team, player.slotIndex);
-            player.yawRad = DEFAULT_TEAM_YAW[player.team];
-            player.pitchRad = 0;
-            changed = true;
+          // BR-5: 3000 ms sonra yeniden doğma (+ saniye geri sayım yayını)
+          if (!player.alive && player.respawnAtMs !== null) {
+            if (nowMs >= player.respawnAtMs) {
+              player.alive = true;
+              player.health = INITIAL_HEALTH;
+              player.respawnAtMs = null;
+              player.lastRespawnCountdownSec = null;
+              player.ammo = weapon.magazineSize;
+              player.reloading = false;
+              player.reloadEndAtMs = null;
+              player.recoil = createRecoilState();
+              player.position = getSpawnPoint(player.team, player.slotIndex);
+              player.yawRad = DEFAULT_TEAM_YAW[player.team];
+              player.pitchRad = 0;
+              changed = true;
+            } else {
+              const sec = Math.max(0, Math.ceil((player.respawnAtMs - nowMs) / 1000));
+              if (sec !== player.lastRespawnCountdownSec) {
+                player.lastRespawnCountdownSec = sec;
+                changed = true;
+              }
+            }
             continue;
           }
 
@@ -562,6 +584,7 @@ export class RoomManager {
     room.matchStatus = 'active';
     room.winnerTeam = null;
     room.matchResetAtMs = null;
+    room.lastMatchCountdownSec = null;
     room.killFeed = [];
 
     for (const player of room.players.values()) {
@@ -569,6 +592,7 @@ export class RoomManager {
       player.health = INITIAL_HEALTH;
       player.alive = true;
       player.respawnAtMs = null;
+      player.lastRespawnCountdownSec = null;
       player.position = getSpawnPoint(player.team, player.slotIndex);
       player.yawRad = DEFAULT_TEAM_YAW[player.team];
       player.pitchRad = 0;
@@ -612,6 +636,7 @@ export class RoomManager {
       health: INITIAL_HEALTH,
       alive: true,
       respawnAtMs: null,
+      lastRespawnCountdownSec: null,
       position: getSpawnPoint(team, slotIndex),
       yawRad: DEFAULT_TEAM_YAW[team],
       pitchRad: 0,
