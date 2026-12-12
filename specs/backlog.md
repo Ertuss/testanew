@@ -16,3 +16,4 @@ fix-2 lands here with `Deferred by: auto`). Nothing lands here without that deci
 -->
 
 - **B-2** — `docs/architecture.md:15` mesaj adları güncel protokol sözleşmesiyle senkronize değil — Source: spec 0002, plan check round 1 (`docs/architecture.md:15`) — Severity: Info — Recommendation: `docs/architecture.md:15` satırını gerçek protokol mesaj listesiyle güncelle — Deferred by: auto, 2026-12-12, inceleyici önerisi (hiçbir AC veya mimari yasak sınırı etkilenmiyor)
+- **B-3** — Pencere odağı kaybedildiğinde (`window.blur`) `Tab` skor tablosu açık kalabiliyor — Source: spec 0002, review round 1 (`apps/client/src/main.ts:65-73`) — Severity: Info — Recommendation: `window.blur` dinleyicisinde `scoreboardOpen`, `pressedKeys` ve `isMouseDown` sıfırla — Deferred by: auto, 2026-12-12, inceleyici önerisi (nadir kenar durum, hiçbir AC etkilenmiyor)
