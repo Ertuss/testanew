@@ -1,0 +1,51 @@
+CC0 1.0 Universal (Public Domain) Audio Assets License Notice
+=============================================================
+
+All audio files in this directory (`apps/client/public/assets/audio/`) are
+sourced from OpenGameArt.org packs released under CC0 1.0 Universal
+(Public Domain Dedication): https://creativecommons.org/publicdomain/zero/1.0/
+
+You may freely use, modify, or replace any `.wav` file here with your own
+audio using the same filename.
+
+File Attribution & Source Mapping:
+----------------------------------
+1. reload.wav
+   - Source: Gun Reload Sound Effects by BMacZero (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/gun-reload-sound-effects
+   - Original file: clipload1.wav (direct WAV)
+
+2. empty-click.wav
+   - Source: Gun Reload Sound Effects by BMacZero (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/gun-reload-sound-effects
+   - Original file: singlebullet1.wav (direct WAV)
+
+3. ak47-shot.wav
+   - Source: 100 CC0 SFX by rubberduck (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/100-cc0-sfx
+   - Original file: shot_01.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+
+4. m4-shot.wav
+   - Source: 100 CC0 SFX by rubberduck (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/100-cc0-sfx
+   - Original file: shot_02.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+
+5. hit-marker.wav
+   - Source: 100 CC0 SFX by rubberduck (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/100-cc0-sfx
+   - Original file: hit_01.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+
+6. kill.wav
+   - Source: 100 CC0 SFX by rubberduck (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/100-cc0-sfx
+   - Original file: bell_02.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+
+7. footstep.wav
+   - Source: 75 CC0 Breaking/Falling/Hit SFX by rubberduck (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+   - Original file: bfh1_hit_05.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+
+8. damage-taken.wav
+   - Source: 75 CC0 Breaking/Falling/Hit SFX by rubberduck (OpenGameArt, CC0 1.0)
+   - URL: https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+   - Original file: bfh1_hit_03.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
