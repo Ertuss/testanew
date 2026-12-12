@@ -5,6 +5,8 @@ import {
   domainError,
   MAX_MESSAGE_BYTES,
   parseClientMessage,
+  SERVER_TICK_MS,
+  type RoomSnapshot,
   type ServerMessage,
 } from '@fps/shared';
 import { RoomManager } from '../sim/room-manager.js';
@@ -15,8 +17,10 @@ export interface GameServerOptions {
   readonly allowedOrigins?: readonly string[];
   readonly maxConnectionsPerIp?: number;
   readonly maxMessagesPerWindow?: number;
+  readonly maxMessagesPerSessionPerWindow?: number;
   readonly maxRoomCreatesPerWindow?: number;
   readonly rateWindowMs?: number;
+  readonly tickIntervalMs?: number;
   readonly roomManager?: RoomManager;
 }
 
@@ -31,7 +35,7 @@ interface RateBucket {
   count: number;
 }
 
-class IpRateLimiter {
+class KeyedRateLimiter {
   private readonly buckets = new Map<string, RateBucket>();
 
   constructor(
@@ -39,15 +43,19 @@ class IpRateLimiter {
     private readonly windowMs: number,
   ) {}
 
-  consume(ip: string, nowMs: number): boolean {
+  consume(key: string, nowMs: number): boolean {
     this.pruneIfNeeded(nowMs);
-    const existing = this.buckets.get(ip);
+    const existing = this.buckets.get(key);
     if (!existing || nowMs - existing.windowStartMs >= this.windowMs) {
-      this.buckets.set(ip, { windowStartMs: nowMs, count: 1 });
+      this.buckets.set(key, { windowStartMs: nowMs, count: 1 });
       return 1 <= this.limit;
     }
     existing.count += 1;
     return existing.count <= this.limit;
+  }
+
+  delete(key: string): void {
+    this.buckets.delete(key);
   }
 
   private pruneIfNeeded(nowMs: number): void {
@@ -80,16 +88,34 @@ function sendJson(ws: WebSocket, msg: ServerMessage): void {
 export async function startGameServer(options: GameServerOptions): Promise<RunningGameServer> {
   const host = options.host ?? '127.0.0.1';
   const maxConnectionsPerIp = options.maxConnectionsPerIp ?? 25;
-  const maxMessagesPerWindow = options.maxMessagesPerWindow ?? 120;
+  // M-2: İki katmanlı hız sınırı (oturum 600/10sn + IP 6000/10sn tam 5v5 NAT için yeterli)
+  const maxMessagesPerWindow = options.maxMessagesPerWindow ?? 6000;
+  const maxMessagesPerSessionPerWindow = options.maxMessagesPerSessionPerWindow ?? 600;
   const maxRoomCreatesPerWindow = options.maxRoomCreatesPerWindow ?? 10;
   const rateWindowMs = options.rateWindowMs ?? 10_000;
+  const tickIntervalMs = options.tickIntervalMs ?? Math.round(SERVER_TICK_MS);
   const allowedOrigins = options.allowedOrigins ?? [];
   const roomManager = options.roomManager ?? new RoomManager();
 
   const sessions = new Map<string, WebSocket>();
   const ipCounts = new Map<string, number>();
-  const ipMessageLimiter = new IpRateLimiter(maxMessagesPerWindow, rateWindowMs);
-  const ipRoomCreateLimiter = new IpRateLimiter(maxRoomCreatesPerWindow, rateWindowMs);
+  const ipMessageLimiter = new KeyedRateLimiter(maxMessagesPerWindow, rateWindowMs);
+  const sessionMessageLimiter = new KeyedRateLimiter(maxMessagesPerSessionPerWindow, rateWindowMs);
+  const ipRoomCreateLimiter = new KeyedRateLimiter(maxRoomCreatesPerWindow, rateWindowMs);
+
+  const broadcastRoomState = (
+    recipientIds: readonly string[],
+    room: RoomSnapshot,
+    excludeSessionId?: string,
+  ) => {
+    for (const recipientId of recipientIds) {
+      if (excludeSessionId && recipientId === excludeSessionId) continue;
+      const peer = sessions.get(recipientId);
+      if (peer) {
+        sendJson(peer, { type: 'room_state', room });
+      }
+    }
+  };
 
   const wss = new WebSocketServer({
     host,
@@ -121,6 +147,15 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   const address = wss.address();
   const actualPort = typeof address === 'object' && address !== null ? address.port : options.port;
 
+  // M-1: 30 Hz sabit tick — yalnızca durumu gerçekten değişen (dirty) odalara yayın yapar.
+  const tickTimer = setInterval(() => {
+    const updates = roomManager.tick();
+    for (const update of updates) {
+      broadcastRoomState(update.recipientSessionIds, update.room);
+    }
+  }, tickIntervalMs);
+  tickTimer.unref();
+
   wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
     const ip = getClientIp(req);
     ipCounts.set(ip, (ipCounts.get(ip) ?? 0) + 1);
@@ -133,6 +168,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
         return;
       }
       sessions.delete(sessionId);
+      sessionMessageLimiter.delete(sessionId);
 
       const remainingIp = (ipCounts.get(ip) ?? 1) - 1;
       if (remainingIp <= 0) ipCounts.delete(ip);
@@ -140,12 +176,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
 
       const left = roomManager.leaveRoom(sessionId);
       if (left.ok && !left.value.roomClosed && left.value.room) {
-        for (const recipientId of left.value.remainingSessionIds) {
-          const peer = sessions.get(recipientId);
-          if (peer) {
-            sendJson(peer, { type: 'room_state', room: left.value.room });
-          }
-        }
+        broadcastRoomState(left.value.remainingSessionIds, left.value.room);
       }
     };
 
@@ -154,7 +185,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
         return;
       }
       const now = Date.now();
-      if (!ipMessageLimiter.consume(ip, now)) {
+      if (!ipMessageLimiter.consume(ip, now) || !sessionMessageLimiter.consume(sessionId, now)) {
         const errObj = domainError('RATE_LIMITED');
         sendJson(ws, { type: 'error', code: errObj.code, message: errObj.message });
         return;
@@ -206,14 +237,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
           playerId: sessionId,
           room: joined.value.room,
         });
-
-        for (const recipientId of joined.value.recipientSessionIds) {
-          if (recipientId === sessionId) continue;
-          const peer = sessions.get(recipientId);
-          if (peer) {
-            sendJson(peer, { type: 'room_state', room: joined.value.room });
-          }
-        }
+        broadcastRoomState(joined.value.recipientSessionIds, joined.value.room, sessionId);
         return;
       }
 
@@ -225,12 +249,49 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
         }
         sendJson(ws, { type: 'room_left' });
         if (!left.value.roomClosed && left.value.room) {
-          for (const recipientId of left.value.remainingSessionIds) {
-            const peer = sessions.get(recipientId);
-            if (peer) {
-              sendJson(peer, { type: 'room_state', room: left.value.room });
-            }
-          }
+          broadcastRoomState(left.value.remainingSessionIds, left.value.room);
+        }
+        return;
+      }
+
+      if (msg.type === 'player_input') {
+        roomManager.setPlayerInput(sessionId, {
+          moveForward: msg.moveForward,
+          moveRight: msg.moveRight,
+          yawRad: msg.yawRad,
+          pitchRad: msg.pitchRad,
+        });
+        return;
+      }
+
+      if (msg.type === 'shoot') {
+        const shot = roomManager.handleShoot(sessionId);
+        if (!shot.ok) {
+          sendJson(ws, { type: 'error', code: shot.error.code, message: shot.error.message });
+          return;
+        }
+        if (shot.value.hit) {
+          sendJson(ws, {
+            type: 'hit_confirm',
+            targetId: shot.value.hit.targetId,
+            damage: shot.value.hit.damage,
+            eliminated: shot.value.hit.eliminated,
+          });
+        }
+        if (shot.value.room) {
+          broadcastRoomState(shot.value.recipientSessionIds, shot.value.room);
+        }
+        return;
+      }
+
+      if (msg.type === 'reload') {
+        const rel = roomManager.handleReload(sessionId);
+        if (!rel.ok) {
+          sendJson(ws, { type: 'error', code: rel.error.code, message: rel.error.message });
+          return;
+        }
+        if (rel.value.started && rel.value.room) {
+          broadcastRoomState(rel.value.recipientSessionIds, rel.value.room);
         }
       }
     });
@@ -246,6 +307,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     port: actualPort,
     url: `ws://${host}:${actualPort}`,
     async close(): Promise<void> {
+      clearInterval(tickTimer);
       for (const client of wss.clients) {
         client.terminate();
       }

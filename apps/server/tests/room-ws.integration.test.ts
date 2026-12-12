@@ -31,6 +31,10 @@ class TestClient {
     this.ws.send(JSON.stringify(msg));
   }
 
+  sendRaw(payload: string): void {
+    this.ws.send(payload);
+  }
+
   nextMessage(timeoutMs = 2000): Promise<ServerMessage> {
     const queued = this.queue.shift();
     if (queued) {
@@ -266,5 +270,74 @@ describe('WebSocket room integration (AC-3, AC-4, AC-5, AC-6, AC-8, AC-9)', () =
     await expect(
       TestClient.connect(server.url, { Origin: 'https://allowed.example' }),
     ).rejects.toThrow(/429/);
+  });
+
+  it('processes WebSocket movement, shooting, hit_confirm, room isolation, and rejects spoofed fields (Spec 0002 AC-4, AC-5, AC-9)', async () => {
+    server = await startGameServer({ port: 0, tickIntervalMs: 20 });
+    const red = await connectClient(server.url);
+    const blue = await connectClient(server.url);
+    const isolated = await connectClient(server.url);
+
+    // Room A: red + blue
+    red.send({ type: 'create_room', nickname: 'Kirmizi' });
+    const rJoin = await red.nextMessage();
+    if (rJoin.type !== 'room_joined') throw new Error('expected room_joined');
+    const codeA = rJoin.room.roomCode;
+
+    blue.send({ type: 'join_room', roomCode: codeA, nickname: 'Mavi' });
+    expect((await blue.nextMessage()).type).toBe('room_joined');
+    expect((await red.nextMessage()).type).toBe('room_state');
+
+    // Room B: isolated player must never receive Room A combat updates
+    isolated.send({ type: 'create_room', nickname: 'Izole' });
+    expect((await isolated.nextMessage()).type).toBe('room_joined');
+
+    // Spoofed damage payload is rejected with INVALID_MESSAGE and does not hurt blue
+    red.sendRaw(JSON.stringify({ type: 'shoot', damage: 999 }));
+    expect(await red.nextMessage()).toMatchObject({ type: 'error', code: 'INVALID_MESSAGE' });
+
+    // Move both red and blue north (-Z) into clear corridor z ~ -8 (no cover-north between them)
+    red.send({ type: 'player_input', moveForward: 0, moveRight: -1, yawRad: -Math.PI / 2, pitchRad: 0 });
+    blue.send({ type: 'player_input', moveForward: 0, moveRight: 1, yawRad: Math.PI / 2, pitchRad: 0 });
+
+    // Wait until both reach z < -7.5 via real 30Hz ticks
+    let aligned = false;
+    for (let i = 0; i < 60; i += 1) {
+      const msg = await red.nextMessage();
+      if (msg.type === 'room_state') {
+        const rPos = msg.room.players.find((p) => p.team === 'red')!.position;
+        const bPos = msg.room.players.find((p) => p.team === 'blue')!.position;
+        if (rPos.z < -7.5 && bPos.z < -7.5 && Math.abs(rPos.z - bPos.z) < 0.35) {
+          aligned = true;
+          break;
+        }
+      }
+    }
+    expect(aligned).toBe(true);
+
+    // Stop moving
+    red.send({ type: 'player_input', moveForward: 0, moveRight: 0, yawRad: -Math.PI / 2, pitchRad: 0 });
+    blue.send({ type: 'player_input', moveForward: 0, moveRight: 0, yawRad: Math.PI / 2, pitchRad: 0 });
+
+    // Shoot straight at blue -> expect hit_confirm (36 damage) and updated health=64
+    red.send({ type: 'shoot' });
+    let gotHitConfirm = false;
+    let blueHealthAfter = 100;
+    for (let i = 0; i < 20; i += 1) {
+      const m = await red.nextMessage();
+      if (m.type === 'hit_confirm') {
+        expect(m.damage).toBe(36);
+        expect(m.eliminated).toBe(false);
+        gotHitConfirm = true;
+      } else if (m.type === 'room_state') {
+        blueHealthAfter = m.room.players.find((p) => p.team === 'blue')!.health;
+      }
+      if (gotHitConfirm && blueHealthAfter === 64) break;
+    }
+    expect(gotHitConfirm).toBe(true);
+    expect(blueHealthAfter).toBe(64);
+
+    // Isolated Room B received zero combat messages from Room A
+    await isolated.expectNoMessage();
   });
 });

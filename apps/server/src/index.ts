@@ -1,6 +1,6 @@
 import { startGameServer } from './net/ws-server.js';
 
-const port = Number(process.env['PORT'] ?? '8080');
+const port = Number(process.env['PORT'] ?? '3001');
 const host = process.env['HOST'] ?? '127.0.0.1';
 const rawOrigins = process.env['ALLOWED_ORIGINS'] ?? '';
 const allowedOrigins = rawOrigins
