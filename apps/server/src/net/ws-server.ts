@@ -150,6 +150,9 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     };
 
     ws.on('message', (raw: RawData) => {
+      if (!sessions.has(sessionId)) {
+        return;
+      }
       const now = Date.now();
       if (!ipMessageLimiter.consume(ip, now)) {
         const errObj = domainError('RATE_LIMITED');
@@ -233,7 +236,10 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     });
 
     ws.on('close', cleanupSession);
-    ws.on('error', cleanupSession);
+    ws.on('error', () => {
+      cleanupSession();
+      ws.terminate();
+    });
   });
 
   return {
