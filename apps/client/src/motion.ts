@@ -8,6 +8,8 @@ import {
 
 export const MAX_FPS = 120;
 export const MIN_FRAME_INTERVAL_MS = 1000 / MAX_FPS;
+/** rAF zaman damgası titremesi için tolerans (ms). */
+export const FRAME_JITTER_TOLERANCE_MS = 1;
 export const PING_GOOD_MAX_MS = 59;
 export const PING_WARN_MAX_MS = 120;
 export const FOOTSTEP_STRIDE_M = 2.15;
@@ -37,7 +39,9 @@ export interface FrameStepResult {
  * Maksimum 120 FPS kare hızı sınırı uygular ve 500 ms pencerede FPS ölçer.
  */
 export class FramePacer {
+  /** Kare bütçesinin zamanlama noktası; kalan süre taşınır, `now`'a sıfırlanmaz. */
   private lastRenderMs: number | null = null;
+  private lastFrameNowMs: number | null = null;
   private windowStartMs: number | null = null;
   private windowFrames = 0;
   private currentFps = 0;
@@ -54,6 +58,7 @@ export class FramePacer {
 
   reset(): void {
     this.lastRenderMs = null;
+    this.lastFrameNowMs = null;
     this.windowStartMs = null;
     this.windowFrames = 0;
     this.currentFps = 0;
@@ -61,20 +66,27 @@ export class FramePacer {
 
   tryConsumeFrame(nowMs: number): FrameStepResult {
     const minInterval = this.getMinIntervalMs();
-    if (this.lastRenderMs === null) {
+    if (this.lastRenderMs === null || this.lastFrameNowMs === null) {
       this.lastRenderMs = nowMs;
+      this.lastFrameNowMs = nowMs;
       this.windowStartMs = nowMs;
       this.windowFrames = 1;
       return { render: true, dtMs: minInterval, fps: this.currentFps, fpsChanged: false };
     }
 
-    const elapsed = nowMs - this.lastRenderMs;
-    if (elapsed + 0.05 < minInterval) {
+    const sinceBudget = nowMs - this.lastRenderMs;
+    if (sinceBudget + FRAME_JITTER_TOLERANCE_MS < minInterval) {
       return { render: false, dtMs: 0, fps: this.currentFps, fpsChanged: false };
     }
 
-    const dtMs = Math.max(0, Math.min(elapsed, 100));
-    this.lastRenderMs = nowMs;
+    const dtMs = Math.max(0, Math.min(nowMs - this.lastFrameNowMs, 100));
+    this.lastFrameNowMs = nowMs;
+    // Kalanı taşı: bütçe tam bir aralık ilerler; böylece 120'nin katı olmayan yenileme hızlarında
+    // (144/165 Hz) kare hızı yarıya düşmez. Büyük boşlukta (sekme arka planda vb.) yeniden hizalanır.
+    this.lastRenderMs += minInterval;
+    if (nowMs - this.lastRenderMs > minInterval) {
+      this.lastRenderMs = nowMs;
+    }
     this.windowFrames += 1;
 
     let fpsChanged = false;

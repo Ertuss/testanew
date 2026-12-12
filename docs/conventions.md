@@ -37,6 +37,7 @@
 <!-- Boş başlatıldı. Yalnızca inceleme/triage sürecinde gerçek bulgu olarak doğrulanan yığın tuzakları eklenir:
      "<tuzak> — <bunun yerine ne yapılmalı> — <spec/bulgu kaynağından>". -->
 - Kare döngüsüyle ilerleyen durum (öngörü/enterpolasyon) döngü kapalıyken (`testMode` / `prefers-reduced-motion`) hiç ilerlemez — statik çizim yolu ham sunucu durumunu kullanmalıdır (`selectRenderFrame`) — spec 0003, review round 1 H-1.
+- rAF ile FPS sınırlarken son kare zamanını `now`'a sıfırlamak 120'nin katı olmayan yenileme hızlarında (144/165 Hz) FPS'i yarıya düşürür — kalanı taşı (bütçeyi bir aralık ilerlet) ve ~1 ms titreme toleransı bırak (`FramePacer`) — spec 0003, review round 1 M-1.
 
 ## Enforced by tooling
 - `tsc --noEmit`: `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes` uyumlu tip güvenliği.

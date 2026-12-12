@@ -47,6 +47,35 @@ describe('FramePacer & classifyPing (AC-1)', () => {
     expect(pacer.getFps()).toBeGreaterThanOrEqual(110);
   });
 
+  it.each([
+    [60, 58, 61],
+    [120, 115, 121],
+    [144, 110, 121],
+    [165, 110, 121],
+  ])('renders %i Hz rAF callbacks near min(refresh, 120) FPS without halving (M-1)', (hz, min, max) => {
+    const pacer = new FramePacer(MAX_FPS);
+    let rendered = 0;
+    for (let i = 0; i <= hz; i += 1) {
+      if (pacer.tryConsumeFrame(i * (1000 / hz)).render) rendered += 1;
+    }
+    expect(rendered).toBeGreaterThanOrEqual(min);
+    expect(rendered).toBeLessThanOrEqual(max);
+    expect(pacer.getFps()).toBeLessThanOrEqual(MAX_FPS);
+  });
+
+  it('tolerates rAF timestamp jitter on a 120 Hz display without dropping to 60 FPS (M-1)', () => {
+    const pacer = new FramePacer(MAX_FPS);
+    let rendered = 0;
+    let t = 0;
+    for (let i = 0; i <= 120; i += 1) {
+      // 120 Hz aralığı etrafında ±0,3 ms titreme
+      t += 1000 / 120 + (i % 2 === 0 ? -0.3 : 0.3);
+      if (pacer.tryConsumeFrame(t).render) rendered += 1;
+    }
+    expect(rendered).toBeGreaterThanOrEqual(115);
+    expect(rendered).toBeLessThanOrEqual(122);
+  });
+
   it('classifies ping into green (<60), yellow (60-120), and red (>120)', () => {
     expect(classifyPing(0)).toBe('good');
     expect(classifyPing(59)).toBe('good');
