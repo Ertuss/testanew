@@ -58,8 +58,8 @@ Oyuncuların tarayıcıda yaşadığı 30 Hz sıçramalı hareket hissini ortada
 ## Scorecard (fill at ship — honest numbers make the process improvable)
 | Metric | Value |
 |---|---|
-| Spec revisions | |
-| Fix rounds | |
-| Review findings: real / noise / deferred | |
-| Regressions introduced | |
-| Bugs escaped to production | |
+| Spec revisions | 1 |
+| Fix rounds | 2 |
+| Review findings: real / noise / deferred | 10 / 1 / 2 (B-6, B-7) |
+| Regressions introduced | 1 (H-1: build'de girdi, review round 1'de yakalandı ve fix-1'de düzeltildi) |
+| Bugs escaped to production | 0 |
