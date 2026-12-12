@@ -26,6 +26,8 @@ export interface FirstPersonViewState {
   readonly pitchRad: number;
   readonly recoil: RecoilState;
   readonly predictedPosition?: Vec3 | null;
+  /** Oyun duraklatıldı (pointer lock yok): 1. şahıs silah gizlenir (spec 0005 AC-3). */
+  readonly paused?: boolean;
 }
 
 
@@ -318,6 +320,13 @@ export class ArenaSceneGraph {
     this.camera.rotation.y = view.yawRad + view.recoil.yawRad;
     this.camera.rotation.x = clampPitch(view.pitchRad + view.recoil.pitchRad);
     this.camera.rotation.z = 0;
+
+    // Duraklatma ve maç sonu ekranlarında silah gizlenir (spec 0005 AC-3, verify round 1 M-1)
+    if (view.paused || room.matchStatus === 'match_end') {
+      this.weaponRig.visible = false;
+      this.activeWeaponId = null;
+      return;
+    }
 
     // 1. şahıs silah modeli + geri tepme tepkisi
     this.weaponRig.visible = true;

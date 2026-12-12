@@ -134,6 +134,7 @@ const viewport = new ArenaViewport({
       pitchRad: state.localPitchRad,
       recoil: state.recoil,
       predictedPosition: frame.predictedPosition,
+      paused: !state.pointerLocked,
     });
   },
 });
@@ -338,6 +339,7 @@ const unsubscribeScene = store.subscribe((state) => {
       pitchRad: state.localPitchRad,
       recoil: state.recoil,
       predictedPosition: frame.predictedPosition,
+      paused: !state.pointerLocked,
     });
   }
 });

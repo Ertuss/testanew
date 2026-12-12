@@ -427,6 +427,16 @@ describe('ArenaSceneGraph with real assets (spec 0005 AC-1, AC-3, AC-4, AC-5)', 
     expect(bodyMaterial(graph.getPlayerMesh('p-red')!).color.getHex()).toBe(AVATAR_TEAM_TINT.red);
     expect(bodyMaterial(blueGroup).color.getHex()).toBe(AVATAR_TEAM_TINT.blue);
     expect(AVATAR_TEAM_TINT.red).not.toBe(AVATAR_TEAM_TINT.blue);
+    // Karakterler gölge atar ve alır (AC-5, verify round 1 L-1)
+    const avatarMeshes: THREE.Mesh[] = [];
+    blueGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) avatarMeshes.push(o);
+    });
+    expect(avatarMeshes.length).toBeGreaterThan(0);
+    for (const mesh of avatarMeshes) {
+      expect(mesh.castShadow).toBe(true);
+      expect(mesh.receiveShadow).toBe(true);
+    }
 
     graph.syncPlayers([red, { ...blue, alive: false, health: 0 }], 'p-red', 1 / 60);
     expect(graph.getPlayerMesh('p-blue')!.visible).toBe(true);
@@ -468,6 +478,29 @@ describe('ArenaSceneGraph with real assets (spec 0005 AC-1, AC-3, AC-4, AC-5)', 
     expect(graph.getActiveWeaponViewmodel()).toBe('M4');
     expect(m4.visible).toBe(true);
     expect(ak.visible).toBe(false);
+
+    // Duraklatma ve maç sonunda silah gizlenir (verify round 1 M-1)
+    graph.syncFirstPersonView(room, {
+      localPlayerId: 'p-blue',
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+      paused: true,
+    });
+    expect(graph.getActiveWeaponViewmodel()).toBeNull();
+    expect(rig.visible).toBe(false);
+    graph.syncFirstPersonView({ ...room, matchStatus: 'match_end', winnerTeam: 'red' }, {
+      localPlayerId: 'p-red',
+      yawRad: 0,
+      pitchRad: 0,
+      recoil: createRecoilState(),
+    });
+    expect(graph.getActiveWeaponViewmodel()).toBeNull();
+    expect(rig.visible).toBe(false);
+    // Oyuna dönünce yeniden görünür
+    graph.syncFirstPersonView(room, { localPlayerId: 'p-red', yawRad: 0, pitchRad: 0, recoil: createRecoilState() });
+    expect(graph.getActiveWeaponViewmodel()).toBe('AK-47');
+    expect(rig.visible).toBe(true);
 
     graph.syncFirstPersonView(makeRoom([red, { ...blue, alive: false, health: 0 }]), {
       localPlayerId: 'p-blue',
