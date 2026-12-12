@@ -9,7 +9,7 @@ import {
   validateNickname,
   validateRoomCode,
 } from './room-rules.js';
-import { MAX_MESSAGE_BYTES, parseClientMessage, utf8ByteLength } from './protocol.js';
+import { MAX_MESSAGE_BYTES, parseClientMessage, parseServerMessage, utf8ByteLength } from './protocol.js';
 
 describe('validateNickname (AC-2 / AC-8 input layer)', () => {
   it('accepts trimmed 2-16 char nicknames including Turkish UTF-8, spaces, - and _', () => {
@@ -151,5 +151,35 @@ describe('protocol boundary validation (docs/security.md)', () => {
         expect(res.error.code).toBe('INVALID_MESSAGE');
       }
     }
+
+    // Spec 0003: ping / pong / player_shot parsing & non-finite rejection
+    expect(parseClientMessage(JSON.stringify({ type: 'ping', clientTimeMs: 12345 }))).toEqual({
+      ok: true,
+      value: { type: 'ping', clientTimeMs: 12345 },
+    });
+    expect(parseClientMessage(JSON.stringify({ type: 'ping', clientTimeMs: null })).ok).toBe(false);
+
+    expect(parseServerMessage(JSON.stringify({ type: 'pong', clientTimeMs: 12345 }))).toEqual({
+      ok: true,
+      value: { type: 'pong', clientTimeMs: 12345 },
+    });
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'player_shot',
+          shooterId: 's-1',
+          weapon: 'AK-47',
+          origin: { x: -10, y: 0, z: -6 },
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        type: 'player_shot',
+        shooterId: 's-1',
+        weapon: 'AK-47',
+        origin: { x: -10, y: 0, z: -6 },
+      },
+    });
   });
 });

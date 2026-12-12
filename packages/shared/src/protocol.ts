@@ -71,7 +71,8 @@ export type ClientMessage =
       readonly pitchRad: number;
     }
   | { readonly type: 'shoot' }
-  | { readonly type: 'reload' };
+  | { readonly type: 'reload' }
+  | { readonly type: 'ping'; readonly clientTimeMs: number };
 
 export type ServerMessage =
   | { readonly type: 'room_joined'; readonly playerId: string; readonly room: RoomSnapshot }
@@ -83,6 +84,13 @@ export type ServerMessage =
       readonly damage: number;
       readonly eliminated: boolean;
     }
+  | {
+      readonly type: 'player_shot';
+      readonly shooterId: string;
+      readonly weapon: WeaponId;
+      readonly origin: Vec3;
+    }
+  | { readonly type: 'pong'; readonly clientTimeMs: number }
   | { readonly type: 'error'; readonly code: DomainErrorCode; readonly message: string };
 
 const FORBIDDEN_CLIENT_FIELDS = new Set([
@@ -197,6 +205,12 @@ export function parseClientMessage(raw: string): Result<ClientMessage> {
       return ok({ type: 'shoot' });
     case 'reload':
       return ok({ type: 'reload' });
+    case 'ping': {
+      if (!isFiniteNumber(parsed['clientTimeMs'])) {
+        return err(domainError('INVALID_MESSAGE'));
+      }
+      return ok({ type: 'ping', clientTimeMs: parsed['clientTimeMs'] });
+    }
     default:
       return err(domainError('INVALID_MESSAGE'));
   }
@@ -322,6 +336,28 @@ export function parseServerMessage(raw: string): Result<ServerMessage> {
         damage: parsed['damage'],
         eliminated: parsed['eliminated'],
       });
+    }
+    case 'player_shot': {
+      const weapon = parsed['weapon'];
+      if (
+        typeof parsed['shooterId'] !== 'string' ||
+        (weapon !== 'AK-47' && weapon !== 'M4') ||
+        !isValidVec3(parsed['origin'])
+      ) {
+        return err(domainError('INVALID_MESSAGE'));
+      }
+      return ok({
+        type: 'player_shot',
+        shooterId: parsed['shooterId'],
+        weapon,
+        origin: parsed['origin'],
+      });
+    }
+    case 'pong': {
+      if (!isFiniteNumber(parsed['clientTimeMs'])) {
+        return err(domainError('INVALID_MESSAGE'));
+      }
+      return ok({ type: 'pong', clientTimeMs: parsed['clientTimeMs'] });
     }
     case 'error': {
       if (typeof parsed['code'] !== 'string' || typeof parsed['message'] !== 'string') {

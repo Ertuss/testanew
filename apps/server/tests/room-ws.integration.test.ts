@@ -340,4 +340,40 @@ describe('WebSocket room integration (AC-3, AC-4, AC-5, AC-6, AC-8, AC-9)', () =
     // Isolated Room B received zero combat messages from Room A
     await isolated.expectNoMessage();
   });
+
+  it('replies pong to ping and broadcasts room-isolated player_shot to peers (Spec 0003 AC-1, AC-5)', async () => {
+    server = await startGameServer({ port: 0 });
+    const p1 = await connectClient(server.url);
+    const p2 = await connectClient(server.url);
+    const roomB = await connectClient(server.url);
+
+    // Ping/pong RTT echo works directly for the requester
+    p1.send({ type: 'ping', clientTimeMs: 42_000 });
+    expect(await p1.nextMessage()).toEqual({ type: 'pong', clientTimeMs: 42_000 });
+    await p2.expectNoMessage(60);
+
+    // Join Room A (p1 + p2) and Room B (roomB)
+    p1.send({ type: 'create_room', nickname: 'Kirmizi' });
+    const j1 = await p1.nextMessage();
+    if (j1.type !== 'room_joined') throw new Error('expected room_joined');
+
+    p2.send({ type: 'join_room', roomCode: j1.room.roomCode, nickname: 'Mavi' });
+    expect((await p2.nextMessage()).type).toBe('room_joined');
+    expect((await p1.nextMessage()).type).toBe('room_state');
+
+    roomB.send({ type: 'create_room', nickname: 'BaskaOda' });
+    expect((await roomB.nextMessage()).type).toBe('room_joined');
+
+    // p1 shoots -> p2 receives player_shot (with AK-47 & origin) and room_state; roomB gets nothing
+    p1.send({ type: 'shoot' });
+    const p2Msg1 = await p2.nextMessage();
+    const p2Msg2 = await p2.nextMessage();
+    const shotMsg = p2Msg1.type === 'player_shot' ? p2Msg1 : p2Msg2;
+    expect(shotMsg.type).toBe('player_shot');
+    if (shotMsg.type === 'player_shot') {
+      expect(shotMsg.weapon).toBe('AK-47');
+      expect(shotMsg.shooterId).toBe(j1.playerId);
+    }
+    await roomB.expectNoMessage();
+  });
 });

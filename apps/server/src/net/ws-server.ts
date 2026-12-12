@@ -198,6 +198,11 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
       }
 
       const msg = parsed.value;
+      if (msg.type === 'ping') {
+        sendJson(ws, { type: 'pong', clientTimeMs: msg.clientTimeMs });
+        return;
+      }
+
       if (msg.type === 'create_room') {
         if (!ipRoomCreateLimiter.consume(ip, now)) {
           const errObj = domainError('RATE_LIMITED');
@@ -277,6 +282,23 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
             damage: shot.value.hit.damage,
             eliminated: shot.value.hit.eliminated,
           });
+        }
+        if (shot.value.fired && shot.value.room) {
+          const shooter = shot.value.room.players.find((p) => p.id === sessionId);
+          if (shooter) {
+            for (const recipientId of shot.value.recipientSessionIds) {
+              if (recipientId === sessionId) continue;
+              const peer = sessions.get(recipientId);
+              if (peer) {
+                sendJson(peer, {
+                  type: 'player_shot',
+                  shooterId: sessionId,
+                  weapon: shooter.weapon,
+                  origin: shooter.position,
+                });
+              }
+            }
+          }
         }
         if (shot.value.room) {
           broadcastRoomState(shot.value.recipientSessionIds, shot.value.room);
