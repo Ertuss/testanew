@@ -12,7 +12,7 @@ Bu sistem, internete erişimi olan herkesin tarayıcı üzerinden oynayabildiği
 | `apps/client` | Tarayıcıda çalışan 3B GPU istemcisi | Three.js WebGL2 sahne çizimi, FPS kontrolleri (Pointer Lock, WASD, fare nişanı), istemci öngörüsü/enterpolasyonu, lobi/HUD arayüzü ve `Transport` adaptörü |
 
 ## Communication rules
-- İstemci ↔ sunucu iletişimi yalnızca `packages/shared` içinde tanımlı tipli protokol mesajlarıyla yapılır (istemci → sunucu: `join_room`, `input`, `shoot`, `leave`; sunucu → istemci: `room_state`, `snapshot`, `hit_confirm`, `match_end`, `error`).
+- İstemci ↔ sunucu iletişimi yalnızca `packages/shared` içinde tanımlı tipli protokol mesajlarıyla yapılır (istemci → sunucu: `create_room`, `join_room`, `leave_room`, `player_input` (isteğe bağlı `quietWalk`), `jump`, `shoot`, `reload`, `ping`; sunucu → istemci: `room_joined`, `room_state` (oyuncu `position.y` gerçek yükseklik ve `grounded`), `room_left`, `hit_confirm`, `player_shot`, `player_sound` (`footstep` / `land`), `pong`, `error`). Maç sonu ayrı bir mesaj değildir: `room_state.matchStatus = 'match_end'`. Zıplama, yer çekimi ve kasa üstünde durma fiziği `packages/shared` içindeki `stepPlayerMotion` ile istemci ve sunucuda aynıdır.
 - İstemci yalnızca kullanıcı girdisini ve atış niyetini gönderir; hareket sınırları, atış hızı, isabet, can ve skor kararı her zaman `apps/server` otoritesindedir.
 - `apps/server` içinde oyun simülasyon çekirdeği (`apps/server/src/sim`) ile WebSocket katmanı (`apps/server/src/net`) ayrıdır; simülasyon doğrudan soket nesnesiyle konuşmaz, tipli komut/olay arayüzüyle çağrılır.
 - `apps/client` içinde lobi/HUD arayüzü, Three.js sahne katmanına doğrudan erişmez; tek yönlü istemci durum/olay katmanı üzerinden haberleşir.

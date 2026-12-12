@@ -455,6 +455,22 @@ export class AppView {
     controls.textContent =
       'WASD: Hareket · Fare: Nişan · Sol Tık: Ateş · R: Doldur · M: Ses · Tab: Skor · Esc: Duraklat';
 
+    // Spec 0004 AC-9: zıplama ve sessiz yürüme kontrolleri (okunabilir metin, odaklanamaz — Tab sırası değişmez)
+    const movementControls = document.createElement('ul');
+    movementControls.id = 'movement-controls';
+    movementControls.className = 'controls-list';
+    movementControls.setAttribute('aria-label', 'Hareket kontrolleri');
+    for (const [key, action] of [
+      ['Space', 'Zıpla'],
+      ['Shift (basılı tut)', 'Sessiz yürü'],
+    ] as const) {
+      const item = document.createElement('li');
+      const kbd = document.createElement('kbd');
+      kbd.textContent = key;
+      item.append(kbd, `: ${action}`);
+      movementControls.appendChild(item);
+    }
+
     // AC-7: Erişilebilir ses düzeyi kaydırıcısı (label + aria-valuetext) ve sessize alma düğmesi (aria-pressed)
     const audioControls = document.createElement('div');
     audioControls.className = 'audio-controls';
@@ -533,7 +549,7 @@ export class AppView {
     });
 
     pausedActions.append(playBtn, copyBtn);
-    pausedPanel.append(pausedHeading, controls, audioControls, pausedActions, copyStatus);
+    pausedPanel.append(pausedHeading, controls, movementControls, audioControls, pausedActions, copyStatus);
     pausedWrap.appendChild(pausedPanel);
 
     // 8) Ölüm katmanı (eliminated)

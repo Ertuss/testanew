@@ -622,4 +622,31 @@ describe('AppView 120 FPS telemetry, colored Ping, and audio controls (Spec 0003
     store.toggleAudioMuted();
     expect(root.querySelector('#hud-audio-status')?.textContent).toBe('Ses: %35');
   });
+
+  it('shows Space (jump) and Shift (quiet walk) in the paused controls without changing the Tab focus order (spec 0004 AC-9)', async () => {
+    await store.createRoom('Kontrol');
+    transport.emitMessage({
+      type: 'room_joined',
+      playerId: 'p-1',
+      room: makeRoom('CTRL01', [makePlayer({ id: 'p-1', nickname: 'Kontrol', team: 'red' })]),
+    });
+
+    const paused = root.querySelector<HTMLElement>('#paused-overlay')!;
+    const list = paused.querySelector<HTMLElement>('#movement-controls')!;
+    expect(list).not.toBeNull();
+    expect(list.getAttribute('aria-label')).toBe('Hareket kontrolleri');
+    const items = [...list.querySelectorAll('li')].map((li) => li.textContent);
+    expect(items).toEqual(['Space: Zıpla', 'Shift (basılı tut): Sessiz yürü']);
+    // Mevcut kontrol şeridi korunur
+    expect(paused.querySelector('.controls-strip')?.textContent).toContain('WASD: Hareket');
+
+    // Odaklanabilir öğeler: liste hiçbir odak durağı eklemez, mevcut sıra korunur
+    const focusable = [
+      ...paused.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]'),
+    ].filter((el) => el.tabIndex >= 0);
+    expect(focusable.some((el) => list.contains(el))).toBe(false);
+    const ids = focusable.map((el) => el.id);
+    expect(ids.indexOf('resume-play-btn')).toBeGreaterThan(-1);
+    expect(ids.indexOf('resume-play-btn')).toBeLessThan(ids.indexOf('copy-room-code-btn'));
+  });
 });
