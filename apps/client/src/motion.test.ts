@@ -157,6 +157,28 @@ describe('RemotePlayerInterpolator (AC-3)', () => {
   });
 });
 
+describe('RemotePlayerInterpolator distance snap (VERIFY L-2, AC-3)', () => {
+  it('snaps a living remote player instantly on a >= 3 m jump (match reset) but glides below the threshold', () => {
+    const interpolator = new RemotePlayerInterpolator();
+    interpolator.ingestSnapshot([makeRemote('enemy', 0, 0)], 'self');
+
+    // Maç sıfırlama: oyuncu ölmeden doğma noktasına ışınlanır (canlı -> canlı, 12 m)
+    interpolator.ingestSnapshot([makeRemote('enemy', 12, 0, 0.5)], 'self');
+    const snapped = interpolator.applyToPlayers([makeRemote('enemy', 12, 0, 0.5)], 'self')[0]!;
+    expect(snapped.position.x).toBe(12);
+    expect(snapped.yawRad).toBe(0.5);
+
+    // Eşiğin hemen altı (2,9 m): anında atlamaz, kareler boyunca yumuşakça yaklaşır
+    interpolator.ingestSnapshot([makeRemote('enemy', 14.9, 0, 0.5)], 'self');
+    const beforeStep = interpolator.applyToPlayers([makeRemote('enemy', 14.9, 0, 0.5)], 'self')[0]!;
+    expect(beforeStep.position.x).toBe(12);
+    interpolator.step(1 / 120);
+    const afterStep = interpolator.applyToPlayers([makeRemote('enemy', 14.9, 0, 0.5)], 'self')[0]!;
+    expect(afterStep.position.x).toBeGreaterThan(12);
+    expect(afterStep.position.x).toBeLessThan(14.9);
+  });
+});
+
 describe('selectRenderFrame (H-1: rAF kapalı statik mod)', () => {
   it('draws raw server positions when the frame loop is off, so small server moves are never frozen', () => {
     const predictor = new LocalMotionPredictor();
