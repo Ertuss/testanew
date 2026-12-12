@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AUDIO_FILES,
+  SOUND_VARIANTS,
   SoundEngine,
   type AudioBufferLike,
   type AudioContextLike,
@@ -190,5 +191,63 @@ describe('SoundEngine (AC-4, AC-5, AC-7, AC-8)', () => {
     expect(() => missing.play('land')).not.toThrow();
     expect(missing.play('land')).toBe(false);
     expect(missingCtx.played).toHaveLength(0);
+  });
+});
+
+describe('AK-47 shot variants (spec 0005 AC-6)', () => {
+  // Her varyant farklı bayt uzunluğunda "çözülür" → çalınan tamponun süresinden hangi dosya olduğu anlaşılır
+  const SIZES: Record<string, number> = {
+    [AUDIO_FILES.ak47_shot]: 1100,
+    [AUDIO_FILES.ak47_shot_2]: 1200,
+    [AUDIO_FILES.ak47_shot_3]: 1300,
+  };
+
+  it('maps the three AK-47 variants and the new M4 shot to their own files', () => {
+    expect(AUDIO_FILES.ak47_shot).toBe('/assets/audio/ak47-shot-1.wav');
+    expect(AUDIO_FILES.ak47_shot_2).toBe('/assets/audio/ak47-shot-2.wav');
+    expect(AUDIO_FILES.ak47_shot_3).toBe('/assets/audio/ak47-shot-3.wav');
+    expect(AUDIO_FILES.m4_shot).toBe('/assets/audio/m4-shot.wav');
+    expect(SOUND_VARIANTS.ak47_shot).toEqual(['ak47_shot', 'ak47_shot_2', 'ak47_shot_3']);
+    expect(SOUND_VARIANTS.m4_shot).toBeUndefined();
+  });
+
+  it('picks a random loaded variant for ak47_shot (local and distance) and always the single file for m4_shot', async () => {
+    const ctx = new FakeAudioContext();
+    const rolls = [0, 0.4, 0.99, 0.5];
+    const engine = new SoundEngine({
+      volume: 1,
+      createContext: () => ctx,
+      fetcher: async (url) => new ArrayBuffer(SIZES[url] ?? 500),
+      random: () => rolls.shift() ?? 0,
+    });
+    await engine.unlock();
+
+    expect(engine.play('ak47_shot')).toBe(true);
+    expect(engine.play('ak47_shot')).toBe(true);
+    expect(engine.play('ak47_shot')).toBe(true);
+    expect(engine.playAtDistance('ak47_shot', { x: 0, y: 0, z: 0 }, { x: 5, y: 0, z: 0 })).toBe(true);
+    expect(engine.play('m4_shot')).toBe(true);
+    expect(ctx.played.map((p) => p.buffer?.duration)).toEqual([1.1, 1.2, 1.3, 1.2, 0.5]);
+  });
+
+  it('skips variants that failed to load, and stays silent when muted', async () => {
+    const ctx = new FakeAudioContext();
+    const engine = new SoundEngine({
+      volume: 1,
+      createContext: () => ctx,
+      fetcher: async (url) => {
+        if (url === AUDIO_FILES.ak47_shot_2) throw new Error('404');
+        return new ArrayBuffer(SIZES[url] ?? 500);
+      },
+      random: () => 0.6,
+    });
+    await engine.unlock();
+    expect(engine.pickVariant('ak47_shot')).toBe('ak47_shot_3');
+    expect(engine.play('ak47_shot')).toBe(true);
+    expect(ctx.played[0]!.buffer?.duration).toBe(1.3);
+
+    engine.setMuted(true);
+    expect(engine.play('ak47_shot')).toBe(false);
+    expect(ctx.played).toHaveLength(1);
   });
 });

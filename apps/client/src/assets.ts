@@ -22,6 +22,166 @@ export interface AssetEntry {
   readonly srgb?: boolean;
 }
 
+/** Spec 0005 tema D yüzey dokuları (Poly Haven slug'ları). */
+export const SURFACE_SLUGS = [
+  'gravel_concrete_03',
+  'concrete_block_wall',
+  'container_side',
+  'wood_planks_grey',
+  'metal_plate',
+] as const;
+export type SurfaceSlug = (typeof SURFACE_SLUGS)[number];
+export type SurfaceMap = 'diff' | 'nor_gl' | 'arm';
+
+export function surfaceTextureId(slug: SurfaceSlug, map: SurfaceMap): string {
+  return `tex:${slug}:${map}`;
+}
+
+/**
+ * Oyunun yüklediği tüm görsel asset'ler. `bytes` gerçek dosya boyutudur (`asset-files.test.ts` doğrular)
+ * ve ilerleme yüzdesinin ağırlığı olarak kullanılır. Sesler `audio.ts` `AUDIO_FILES` içindedir.
+ */
+export const ASSET_MANIFEST: readonly AssetEntry[] = Object.freeze([
+  {
+    id: 'character',
+    label: 'Karakter modeli (SWAT)',
+    url: '/assets/models/swat.glb',
+    kind: 'gltf',
+    bytes: 1560900,
+  },
+  {
+    id: 'weapon:AK-47',
+    label: 'AK-47 modeli',
+    url: '/assets/models/ak47-soviet.glb',
+    kind: 'gltf',
+    bytes: 402904,
+  },
+  {
+    id: 'weapon:M4',
+    label: 'M4 modeli',
+    url: '/assets/models/m4a1-nisu.glb',
+    kind: 'gltf',
+    bytes: 1198612,
+  },
+  {
+    id: 'sky',
+    label: 'Gökyüzü (HDRI)',
+    url: '/assets/hdri/kloofendal_48d_partly_cloudy_puresky_2k.hdr',
+    kind: 'hdr',
+    bytes: 5451493,
+  },
+  {
+    id: 'tex:gravel_concrete_03:diff',
+    label: 'Zemin (çakıllı beton) — renk dokusu',
+    url: '/assets/textures/gravel_concrete_03_diff_2k.jpg',
+    kind: 'texture',
+    bytes: 3495448,
+    srgb: true,
+  },
+  {
+    id: 'tex:gravel_concrete_03:nor_gl',
+    label: 'Zemin (çakıllı beton) — normal dokusu',
+    url: '/assets/textures/gravel_concrete_03_nor_gl_2k.jpg',
+    kind: 'texture',
+    bytes: 3365934,
+  },
+  {
+    id: 'tex:gravel_concrete_03:arm',
+    label: 'Zemin (çakıllı beton) — AO/pürüz/metal dokusu',
+    url: '/assets/textures/gravel_concrete_03_arm_2k.jpg',
+    kind: 'texture',
+    bytes: 1713932,
+  },
+  {
+    id: 'tex:concrete_block_wall:diff',
+    label: 'Duvar (beton blok) — renk dokusu',
+    url: '/assets/textures/concrete_block_wall_diff_2k.jpg',
+    kind: 'texture',
+    bytes: 3501045,
+    srgb: true,
+  },
+  {
+    id: 'tex:concrete_block_wall:nor_gl',
+    label: 'Duvar (beton blok) — normal dokusu',
+    url: '/assets/textures/concrete_block_wall_nor_gl_2k.jpg',
+    kind: 'texture',
+    bytes: 4302780,
+  },
+  {
+    id: 'tex:concrete_block_wall:arm',
+    label: 'Duvar (beton blok) — AO/pürüz/metal dokusu',
+    url: '/assets/textures/concrete_block_wall_arm_2k.jpg',
+    kind: 'texture',
+    bytes: 2095785,
+  },
+  {
+    id: 'tex:container_side:diff',
+    label: 'Siper (konteyner) — renk dokusu',
+    url: '/assets/textures/container_side_diff_2k.jpg',
+    kind: 'texture',
+    bytes: 1833036,
+    srgb: true,
+  },
+  {
+    id: 'tex:container_side:nor_gl',
+    label: 'Siper (konteyner) — normal dokusu',
+    url: '/assets/textures/container_side_nor_gl_2k.jpg',
+    kind: 'texture',
+    bytes: 2632795,
+  },
+  {
+    id: 'tex:container_side:arm',
+    label: 'Siper (konteyner) — AO/pürüz/metal dokusu',
+    url: '/assets/textures/container_side_arm_2k.jpg',
+    kind: 'texture',
+    bytes: 1856806,
+  },
+  {
+    id: 'tex:wood_planks_grey:diff',
+    label: 'Kasa (gri ahşap) — renk dokusu',
+    url: '/assets/textures/wood_planks_grey_diff_2k.jpg',
+    kind: 'texture',
+    bytes: 998333,
+    srgb: true,
+  },
+  {
+    id: 'tex:wood_planks_grey:nor_gl',
+    label: 'Kasa (gri ahşap) — normal dokusu',
+    url: '/assets/textures/wood_planks_grey_nor_gl_2k.jpg',
+    kind: 'texture',
+    bytes: 647815,
+  },
+  {
+    id: 'tex:wood_planks_grey:arm',
+    label: 'Kasa (gri ahşap) — AO/pürüz/metal dokusu',
+    url: '/assets/textures/wood_planks_grey_arm_2k.jpg',
+    kind: 'texture',
+    bytes: 691036,
+  },
+  {
+    id: 'tex:metal_plate:diff',
+    label: 'Metal levha — renk dokusu',
+    url: '/assets/textures/metal_plate_diff_2k.jpg',
+    kind: 'texture',
+    bytes: 2670774,
+    srgb: true,
+  },
+  {
+    id: 'tex:metal_plate:nor_gl',
+    label: 'Metal levha — normal dokusu',
+    url: '/assets/textures/metal_plate_nor_gl_2k.jpg',
+    kind: 'texture',
+    bytes: 2516654,
+  },
+  {
+    id: 'tex:metal_plate:arm',
+    label: 'Metal levha — AO/pürüz/metal dokusu',
+    url: '/assets/textures/metal_plate_arm_2k.jpg',
+    kind: 'texture',
+    bytes: 3926194,
+  },
+]);
+
 export interface LoadedModel {
   readonly scene: THREE.Group;
   readonly animations: readonly THREE.AnimationClip[];
@@ -92,7 +252,10 @@ export class AssetLibrary {
     private readonly manifest: readonly AssetEntry[],
     private readonly loaders: AssetLoaders,
   ) {
-    this.totalBytes = manifest.reduce((sum, e) => sum + Math.max(1, e.bytes), 0);
+    this.totalBytes = manifest.reduce(
+      (sum, e) => sum + Math.max(1, e.bytes),
+      0,
+    );
   }
 
   /** Şimdiye kadar tamamlanan asset'lerin bayt ağırlıklı yüzdesi (0–100, tam sayı). */
@@ -137,7 +300,9 @@ export class AssetLibrary {
       },
       (err: unknown) => {
         this.inFlight = null;
-        throw err instanceof AssetLoadError ? err : new AssetLoadError('unknown', 'bilinmeyen asset', err);
+        throw err instanceof AssetLoadError
+          ? err
+          : new AssetLoadError('unknown', 'bilinmeyen asset', err);
       },
     );
     this.inFlight = run;

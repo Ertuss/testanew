@@ -88,6 +88,32 @@ export default tseslint.config(
     },
   },
   {
+    // Spec 0005: istemci testleri (yalnızca *.test.ts) asset dosyalarını doğrulamak için node:fs/path/url okuyabilir.
+    // Üretim kodu için Yasak 2 değişmez; ws ve apps/server yasakları burada yeniden listelenir.
+    files: ['apps/client/src/**/*.test.ts'],
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.node },
+    },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [],
+          patterns: [
+            {
+              group: ['ws', 'ws/*', '*apps/server*'],
+              message: 'apps/client sunucu modüllerine bağımlı olamaz (docs/architecture.md Yasak 2).',
+            },
+            {
+              group: ['node:*', '!node:fs', '!node:path', '!node:url'],
+              message: 'İstemci testleri yalnızca node:fs, node:path, node:url kullanabilir (docs/architecture.md Yasak 2 notu).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['apps/client/src/ui/**/*.ts'],
     rules: {
       'no-restricted-imports': [

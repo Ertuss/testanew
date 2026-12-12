@@ -2,6 +2,8 @@ import type { Vec3 } from '@fps/shared';
 
 export type SoundId =
   | 'ak47_shot'
+  | 'ak47_shot_2'
+  | 'ak47_shot_3'
   | 'm4_shot'
   | 'footstep'
   | 'reload'
@@ -12,7 +14,10 @@ export type SoundId =
   | 'land';
 
 export const AUDIO_FILES: Readonly<Record<SoundId, string>> = Object.freeze({
-  ak47_shot: '/assets/audio/ak47-shot.wav',
+  // Spec 0005: AK-47 atışı 3 varyant (serøutōnin, CC0); `ak47_shot` 1. varyanttır
+  ak47_shot: '/assets/audio/ak47-shot-1.wav',
+  ak47_shot_2: '/assets/audio/ak47-shot-2.wav',
+  ak47_shot_3: '/assets/audio/ak47-shot-3.wav',
   m4_shot: '/assets/audio/m4-shot.wav',
   footstep: '/assets/audio/footstep.wav',
   reload: '/assets/audio/reload.wav',
@@ -51,12 +56,22 @@ export interface AudioContextLike {
 export type AudioContextFactory = () => AudioContextLike | null;
 export type AudioFetcher = (url: string) => Promise<ArrayBuffer>;
 
+/**
+ * Spec 0005 AC-6: bir ses kimliği çalındığında bu gruplardan rastgele bir varyant seçilir.
+ * Grubun ilk öğesi kimliğin kendisidir; yüklenemeyen varyantlar atlanır.
+ */
+export const SOUND_VARIANTS: Readonly<Partial<Record<SoundId, readonly SoundId[]>>> = Object.freeze({
+  ak47_shot: Object.freeze(['ak47_shot', 'ak47_shot_2', 'ak47_shot_3'] as const),
+});
+
 export interface SoundEngineOptions {
   readonly disabled?: boolean;
   readonly volume?: number;
   readonly muted?: boolean;
   readonly createContext?: AudioContextFactory;
   readonly fetcher?: AudioFetcher;
+  /** Varyant seçimi için [0, 1) rastgele kaynak (test için enjekte edilir). */
+  readonly random?: () => number;
 }
 
 const DEFAULT_MAX_HEAR_DISTANCE_M = 36;
@@ -90,6 +105,7 @@ export class SoundEngine {
   private readonly disabled: boolean;
   private readonly createContext: AudioContextFactory;
   private readonly fetcher: AudioFetcher;
+  private readonly random: () => number;
   private ctx: AudioContextLike | null = null;
   private readonly buffers = new Map<SoundId, AudioBufferLike>();
   private preloadStarted = false;
@@ -102,6 +118,7 @@ export class SoundEngine {
     this.muted = options.muted ?? false;
     this.createContext = options.createContext ?? defaultCreateContext;
     this.fetcher = options.fetcher ?? defaultFetcher;
+    this.random = options.random ?? Math.random;
   }
 
   setVolume(volume: number): void {
@@ -171,7 +188,7 @@ export class SoundEngine {
     if (this.disabled || this.muted || this.volume <= 0 || !this.ctx) {
       return false;
     }
-    const buffer = this.buffers.get(id);
+    const buffer = this.buffers.get(this.pickVariant(id));
     if (!buffer) {
       return false;
     }
@@ -193,6 +210,17 @@ export class SoundEngine {
     } catch {
       return false;
     }
+  }
+
+  /** Varyant grubundan yüklenmiş bir kimlik seçer; grup yoksa kimliğin kendisi. */
+  pickVariant(id: SoundId): SoundId {
+    const group = SOUND_VARIANTS[id];
+    if (!group) return id;
+    const loaded = group.filter((v) => this.buffers.has(v));
+    if (loaded.length === 0) return id;
+    const r = this.random();
+    const idx = Math.min(loaded.length - 1, Math.max(0, Math.floor((Number.isFinite(r) ? r : 0) * loaded.length)));
+    return loaded[idx]!;
   }
 
   playAtDistance(

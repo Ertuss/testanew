@@ -2,7 +2,7 @@ CC0 1.0 Universal (Public Domain) Audio Assets License Notice
 =============================================================
 
 All audio files in this directory (`apps/client/public/assets/audio/`) are
-sourced from OpenGameArt.org packs released under CC0 1.0 Universal
+sourced from OpenGameArt.org packs and Freesound, all released under CC0 1.0 Universal
 (Public Domain Dedication): https://creativecommons.org/publicdomain/zero/1.0/
 
 You may freely use, modify, or replace any `.wav` file here with your own
@@ -20,15 +20,23 @@ File Attribution & Source Mapping:
    - URL: https://opengameart.org/content/gun-reload-sound-effects
    - Original file: singlebullet1.wav (direct WAV)
 
-3. ak47-shot.wav
-   - Source: 100 CC0 SFX by rubberduck (OpenGameArt, CC0 1.0)
-   - URL: https://opengameart.org/content/100-cc0-sfx
-   - Original file: shot_01.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+3. ak47-shot-1.wav, ak47-shot-2.wav, ak47-shot-3.wav (spec 0005: AK-47 atışı, rastgele 3 varyant)
+   - Source: "An AK-47 being shot" series by serøutōnin (Freesound, CC0 1.0)
+   - Author: serøutōnin (Freesound user serøutōnin--deprivəd)
+   - License: CC0 1.0
+   - ak47-shot-1.wav URL: https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/855841/
+   - ak47-shot-2.wav URL: https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/855842/
+   - ak47-shot-3.wav URL: https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/855843/
+   - Processing: original WAV trimmed to a single shot (8 ms pre-roll, tail <= 1.4 s with 250 ms fade),
+     normalized to -1 dBFS, 16-bit stereo PCM WAV at the source rate 44.1 kHz.
 
-4. m4-shot.wav
-   - Source: 100 CC0 SFX by rubberduck (OpenGameArt, CC0 1.0)
-   - URL: https://opengameart.org/content/100-cc0-sfx
-   - Original file: shot_02.ogg (transcoded to 16-bit mono 22050 Hz PCM WAV for universal browser support)
+4. m4-shot.wav (spec 0005: M4 atışı)
+   - Source: "An M16 assault rifle being shot once with crackly tail" by serøutōnin (Freesound, CC0 1.0)
+   - Author: serøutōnin (Freesound user serøutōnin--deprivəd)
+   - License: CC0 1.0
+   - URL: https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/881733/
+   - Processing: original 32-bit WAV trimmed to a single shot (tail <= 1.4 s with 250 ms fade),
+     normalized to -1 dBFS, 16-bit stereo PCM WAV at the source rate 44.1 kHz.
 
 5. hit-marker.wav
    - Source: 100 CC0 SFX by rubberduck (OpenGameArt, CC0 1.0)
