@@ -4,6 +4,7 @@ import {
   assignBalancedTeam,
   castCombatRay,
   clampPitch,
+  createPlayerMotionState,
   createRecoilState,
   DEFAULT_TEAM_YAW,
   domainError,
@@ -12,6 +13,8 @@ import {
   getSpawnPoint,
   getTeamWeapon,
   INITIAL_HEALTH,
+  isAudibleLanding,
+  JUMP_BUFFER_MS,
   KILL_FEED_MAX_ENTRIES,
   MATCH_RESET_DELAY_MS,
   MATCH_SCORE_LIMIT,
@@ -20,13 +23,16 @@ import {
   ok,
   PLAYER_EYE_HEIGHT,
   recoverRecoil,
-  resolveMovement,
   RESPAWN_DELAY_MS,
+  roundPosition,
+  stepPlayerMotion,
   validateNickname,
   validateRoomCode,
   type KillFeedEntry,
   type MatchStatus,
+  type PlayerMotionState,
   type PlayerSnapshot,
+  type PlayerSoundKind,
   type RecoilState,
   type Result,
   type Rng,
@@ -44,11 +50,17 @@ interface InternalPlayer {
   alive: boolean;
   respawnAtMs: number | null;
   lastRespawnCountdownSec: number | null;
+  /** Yetkili konum (0,1 mm'ye yuvarlanmış; y gerçek yükseklik). */
   position: Vec3;
+  /** Ortak fizik durumu: hız, yerde/havada, alt adım artığı (spec 0004). */
+  motion: PlayerMotionState;
   yawRad: number;
   pitchRad: number;
   moveForward: number;
   moveRight: number;
+  quietWalk: boolean;
+  /** Bekleyen zıplama isteğinin geliş zamanı; JUMP_BUFFER_MS içinde ilk yerde olunan anda uygulanır. */
+  jumpRequestedAtMs: number | null;
   ammo: number;
   reloading: boolean;
   reloadEndAtMs: number | null;
@@ -91,6 +103,15 @@ export interface PlayerInputPayload {
   readonly moveRight: number;
   readonly yawRad: number;
   readonly pitchRad: number;
+  readonly quietWalk?: boolean;
+}
+
+/** Yetkili hareketten üretilen uzak oyuncu sesi; yalnızca aynı odadaki diğer oyunculara gider. */
+export interface RoomSoundEvent {
+  readonly playerId: string;
+  readonly sound: PlayerSoundKind;
+  readonly origin: Vec3;
+  readonly recipientSessionIds: readonly string[];
 }
 
 export interface ShootHitOutcome {
@@ -131,6 +152,7 @@ export class RoomManager {
   private readonly sessionToRoom = new Map<string, string>();
   private readonly rng: Rng;
   private readonly clock: Clock;
+  private pendingSounds: RoomSoundEvent[] = [];
 
   constructor(options: RoomManagerOptions = {}) {
     this.rng = options.rng ?? Math.random;
@@ -262,6 +284,7 @@ export class RoomManager {
     if (room.matchStatus !== 'active' || !player.alive) {
       player.moveForward = 0;
       player.moveRight = 0;
+      player.quietWalk = false;
       return ok(undefined);
     }
 
@@ -275,7 +298,33 @@ export class RoomManager {
 
     player.moveForward = Math.max(-1, Math.min(1, input.moveForward));
     player.moveRight = Math.max(-1, Math.min(1, input.moveRight));
+    player.quietWalk = input.quietWalk === true;
     return ok(undefined);
+  }
+
+  /**
+   * Zıplama isteği (AC-1): yalnızca canlı oyuncu ve aktif maçta kabul edilir. İstek
+   * JUMP_BUFFER_MS boyunca saklanır ve tick alt adımlarında ilk yerde olunan anda uygulanır;
+   * süresi geçen istek düşer (havada basılan Space sonradan zıplatmaz).
+   */
+  requestJump(sessionId: string, nowMs: number = this.clock()): Result<{ readonly accepted: boolean }> {
+    const found = this.findPlayer(sessionId);
+    if (!found) {
+      return err(domainError('NOT_IN_ROOM'));
+    }
+    const { room, player } = found;
+    if (room.matchStatus !== 'active' || !player.alive) {
+      return ok({ accepted: false });
+    }
+    player.jumpRequestedAtMs = nowMs;
+    return ok({ accepted: true });
+  }
+
+  /** Son tick'lerde üretilen adım/iniş seslerini döndürür ve kuyruğu boşaltır. */
+  drainSoundEvents(): readonly RoomSoundEvent[] {
+    const events = this.pendingSounds;
+    this.pendingSounds = [];
+    return events;
   }
 
   handleShoot(sessionId: string, nowMs: number = this.clock()): Result<ShootOutcome> {
@@ -331,9 +380,10 @@ export class RoomManager {
     const effectivePitch = clampPitch(player.pitchRad + player.recoil.pitchRad);
     player.recoil = applyRecoilShot(weapon.id, player.recoil);
 
+    // Işın oyuncunun gerçek göz yüksekliğinden çıkar (havada / kasa üstünde de doğru).
     const origin: Vec3 = {
       x: player.position.x,
-      y: PLAYER_EYE_HEIGHT,
+      y: player.position.y + PLAYER_EYE_HEIGHT,
       z: player.position.z,
     };
     const dir = aimDirectionFromAngles(effectiveYaw, effectivePitch);
@@ -361,6 +411,10 @@ export class RoomManager {
           target.lastRespawnCountdownSec = Math.ceil(RESPAWN_DELAY_MS / 1000);
           target.moveForward = 0;
           target.moveRight = 0;
+          target.quietWalk = false;
+          target.jumpRequestedAtMs = null;
+          // Ölü beden yatay kaymaz; havadaysa yer çekimiyle düşer.
+          target.motion = { ...target.motion, vx: 0, vz: 0 };
           target.reloading = false;
           target.reloadEndAtMs = null;
           target.recoil = createRecoilState();
@@ -391,6 +445,10 @@ export class RoomManager {
             for (const p of room.players.values()) {
               p.moveForward = 0;
               p.moveRight = 0;
+              p.quietWalk = false;
+              p.jumpRequestedAtMs = null;
+              // match_end: yatay hareket yok; havadaki oyuncu yer çekimiyle iner.
+              p.motion = { ...p.motion, vx: 0, vz: 0 };
               p.reloading = false;
               p.reloadEndAtMs = null;
             }
@@ -458,6 +516,9 @@ export class RoomManager {
       room.dirty = false;
 
       if (room.matchStatus === 'match_end') {
+        for (const player of room.players.values()) {
+          if (this.advanceMotion(room, player, elapsedMs, nowMs, false)) changed = true;
+        }
         if (room.matchResetAtMs !== null) {
           if (nowMs >= room.matchResetAtMs) {
             this.resetMatch(room);
@@ -485,7 +546,7 @@ export class RoomManager {
               player.reloading = false;
               player.reloadEndAtMs = null;
               player.recoil = createRecoilState();
-              player.position = getSpawnPoint(player.team, player.slotIndex);
+              this.placeAtSpawn(player);
               player.yawRad = DEFAULT_TEAM_YAW[player.team];
               player.pitchRad = 0;
               changed = true;
@@ -496,6 +557,7 @@ export class RoomManager {
                 changed = true;
               }
             }
+            if (this.advanceMotion(room, player, elapsedMs, nowMs, false)) changed = true;
             continue;
           }
 
@@ -520,22 +582,8 @@ export class RoomManager {
             player.recoil = recoverRecoil(weapon.id, player.recoil, elapsedMs);
           }
 
-          // Yatay hareket ve çarpışma çözümü
-          if ((player.moveForward !== 0 || player.moveRight !== 0) && elapsedMs > 0) {
-            const nextPos = resolveMovement(
-              player.position,
-              {
-                moveForward: player.moveForward,
-                moveRight: player.moveRight,
-                yawRad: player.yawRad,
-              },
-              elapsedMs / 1000,
-            );
-            if (nextPos.x !== player.position.x || nextPos.z !== player.position.z) {
-              player.position = nextPos;
-              changed = true;
-            }
-          }
+          // Ortak fizik: yer çekimi, zıplama tamponu, yatay hareket ve çarpışma (girdi sıfırken de)
+          if (this.advanceMotion(room, player, elapsedMs, nowMs, true)) changed = true;
         }
       }
 
@@ -567,6 +615,79 @@ export class RoomManager {
     return this.rooms.size;
   }
 
+  /**
+   * Oyuncunun hareket durumunu bir tick ilerletir; konum ya da yerde/havada durumu değiştiyse true.
+   * `active` false iken (ölü / match_end) girdi ve zıplama yok, yalnızca yer çekimi.
+   */
+  private advanceMotion(
+    room: InternalRoom,
+    player: InternalPlayer,
+    elapsedMs: number,
+    nowMs: number,
+    active: boolean,
+  ): boolean {
+    if (elapsedMs <= 0) return false;
+
+    if (player.jumpRequestedAtMs !== null && nowMs - player.jumpRequestedAtMs > JUMP_BUFFER_MS) {
+      player.jumpRequestedAtMs = null;
+    }
+    const wantsJump = active && player.jumpRequestedAtMs !== null;
+
+    const res = stepPlayerMotion(
+      player.motion,
+      {
+        moveForward: active ? player.moveForward : 0,
+        moveRight: active ? player.moveRight : 0,
+        yawRad: player.yawRad,
+        quietWalk: active && player.quietWalk,
+        jump: wantsJump,
+      },
+      elapsedMs / 1000,
+    );
+    const wasGrounded = player.motion.grounded;
+    player.motion = res.state;
+    if (res.jumped) {
+      player.jumpRequestedAtMs = null;
+    }
+
+    const next = roundPosition(res.state.position);
+    const moved =
+      next.x !== player.position.x || next.y !== player.position.y || next.z !== player.position.z;
+    if (moved) {
+      player.position = next;
+    }
+
+    if (active && player.alive) {
+      const others = [...room.players.keys()].filter((id) => id !== player.id);
+      for (let i = 0; i < res.footsteps; i += 1) {
+        this.pendingSounds.push({
+          playerId: player.id,
+          sound: 'footstep',
+          origin: player.position,
+          recipientSessionIds: others,
+        });
+      }
+      if (isAudibleLanding(res.landedDropM)) {
+        this.pendingSounds.push({
+          playerId: player.id,
+          sound: 'land',
+          origin: player.position,
+          recipientSessionIds: others,
+        });
+      }
+    }
+
+    return moved || wasGrounded !== res.state.grounded;
+  }
+
+  private placeAtSpawn(player: InternalPlayer): void {
+    const spawn = getSpawnPoint(player.team, player.slotIndex);
+    player.position = spawn;
+    player.motion = createPlayerMotionState(spawn);
+    player.jumpRequestedAtMs = null;
+    player.quietWalk = false;
+  }
+
   private findPlayer(
     sessionId: string,
   ): { readonly room: InternalRoom; readonly player: InternalPlayer } | null {
@@ -593,7 +714,7 @@ export class RoomManager {
       player.alive = true;
       player.respawnAtMs = null;
       player.lastRespawnCountdownSec = null;
-      player.position = getSpawnPoint(player.team, player.slotIndex);
+      this.placeAtSpawn(player);
       player.yawRad = DEFAULT_TEAM_YAW[player.team];
       player.pitchRad = 0;
       player.moveForward = 0;
@@ -628,6 +749,7 @@ export class RoomManager {
     const team = teamRes.value;
     const slotIndex = team === 'red' ? room.nextRedSlot++ : room.nextBlueSlot++;
     const weapon = getTeamWeapon(team);
+    const spawn = getSpawnPoint(team, slotIndex);
     const player: InternalPlayer = {
       id: sessionId,
       nickname,
@@ -637,11 +759,14 @@ export class RoomManager {
       alive: true,
       respawnAtMs: null,
       lastRespawnCountdownSec: null,
-      position: getSpawnPoint(team, slotIndex),
+      position: spawn,
+      motion: createPlayerMotionState(spawn),
       yawRad: DEFAULT_TEAM_YAW[team],
       pitchRad: 0,
       moveForward: 0,
       moveRight: 0,
+      quietWalk: false,
+      jumpRequestedAtMs: null,
       ammo: weapon.magazineSize,
       reloading: false,
       reloadEndAtMs: null,
@@ -677,6 +802,7 @@ export class RoomManager {
         weapon: weapon.id,
         health: p.health,
         position: p.position,
+        grounded: p.motion.grounded,
         yawRad: p.yawRad,
         pitchRad: p.pitchRad,
         ammo: p.ammo,

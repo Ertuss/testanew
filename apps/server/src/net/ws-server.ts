@@ -153,6 +153,20 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     for (const update of updates) {
       broadcastRoomState(update.recipientSessionIds, update.room);
     }
+    // Spec 0004: adım/iniş sesleri oda dirty olmasa da yalnızca aynı odadaki diğer oyunculara gider.
+    for (const sound of roomManager.drainSoundEvents()) {
+      for (const recipientId of sound.recipientSessionIds) {
+        const peer = sessions.get(recipientId);
+        if (peer) {
+          sendJson(peer, {
+            type: 'player_sound',
+            playerId: sound.playerId,
+            sound: sound.sound,
+            origin: sound.origin,
+          });
+        }
+      }
+    }
   }, tickIntervalMs);
   tickTimer.unref();
 
@@ -265,7 +279,16 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
           moveRight: msg.moveRight,
           yawRad: msg.yawRad,
           pitchRad: msg.pitchRad,
+          quietWalk: msg.quietWalk === true,
         });
+        return;
+      }
+
+      if (msg.type === 'jump') {
+        const jumped = roomManager.requestJump(sessionId);
+        if (!jumped.ok) {
+          sendJson(ws, { type: 'error', code: jumped.error.code, message: jumped.error.message });
+        }
         return;
       }
 

@@ -376,4 +376,55 @@ describe('WebSocket room integration (AC-3, AC-4, AC-5, AC-6, AC-8, AC-9)', () =
     }
     await roomB.expectNoMessage();
   });
+
+  it('jumps over a real WebSocket (height in server state) and sends room-isolated player_sound only to others (Spec 0004 AC-5, AC-6, AC-8)', async () => {
+    server = await startGameServer({ port: 0 });
+    const p1 = await connectClient(server.url);
+    const p2 = await connectClient(server.url);
+    const roomB = await connectClient(server.url);
+
+    p1.send({ type: 'create_room', nickname: 'Ziplayan' });
+    const j1 = await p1.nextMessage();
+    if (j1.type !== 'room_joined') throw new Error('expected room_joined');
+    p2.send({ type: 'join_room', roomCode: j1.room.roomCode, nickname: 'Dinleyen' });
+    expect((await p2.nextMessage()).type).toBe('room_joined');
+    expect((await p1.nextMessage()).type).toBe('room_state');
+    roomB.send({ type: 'create_room', nickname: 'BaskaOda' });
+    expect((await roomB.nextMessage()).type).toBe('room_joined');
+
+    const collect = async (client: TestClient, ms: number): Promise<ServerMessage[]> => {
+      const out: ServerMessage[] = [];
+      const until = Date.now() + ms;
+      while (Date.now() < until) {
+        try {
+          out.push(await client.nextMessage(Math.max(1, until - Date.now())));
+        } catch {
+          break;
+        }
+      }
+      return out;
+    };
+
+    // Zıplama: p2 p1'i havada görür ve iniş sesini alır
+    p1.send({ type: 'jump' });
+    const [p1Msgs, p2Msgs] = await Promise.all([collect(p1, 1200), collect(p2, 1200)]);
+    const p1Heights = p2Msgs.flatMap((m) =>
+      m.type === 'room_state' ? m.room.players.filter((p) => p.id === j1.playerId).map((p) => p.position.y) : [],
+    );
+    expect(Math.max(...p1Heights)).toBeGreaterThan(0.5);
+    const lands = p2Msgs.filter((m) => m.type === 'player_sound' && m.sound === 'land');
+    expect(lands).toHaveLength(1);
+    expect(lands[0]).toMatchObject({ type: 'player_sound', playerId: j1.playerId, sound: 'land' });
+    expect(p1Msgs.some((m) => m.type === 'player_sound')).toBe(false);
+
+    // Normal yürüyüş: p2 adım sesi alır; sessiz yürüyüş: hiç almaz
+    p1.send({ type: 'player_input', moveForward: 1, moveRight: 0, yawRad: -Math.PI / 2, pitchRad: 0, quietWalk: true });
+    const quiet = await collect(p2, 900);
+    expect(quiet.some((m) => m.type === 'player_sound')).toBe(false);
+    p1.send({ type: 'player_input', moveForward: -1, moveRight: 0, yawRad: -Math.PI / 2, pitchRad: 0 });
+    const loud = await collect(p2, 900);
+    expect(loud.filter((m) => m.type === 'player_sound' && m.sound === 'footstep').length).toBeGreaterThanOrEqual(1);
+
+    await roomB.expectNoMessage();
+  });
 });

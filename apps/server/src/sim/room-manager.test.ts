@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TEAM_YAW,
+  JUMP_BUFFER_MS,
   MATCH_RESET_DELAY_MS,
   MATCH_SCORE_LIMIT,
+  PLAYER_EYE_HEIGHT,
   RESPAWN_DELAY_MS,
   WEAPON_POOL,
 } from '@fps/shared';
@@ -481,5 +483,253 @@ describe('RoomManager authoritative combat loop (Spec 0002 AC-1..AC-6)', () => {
       expect(p.kills).toBe(0);
       expect(p.deaths).toBe(0);
     }
+  });
+});
+
+function setupDuel() {
+  let now = 10_000;
+  const manager = new RoomManager({ rng: createDeterministicRng(), clock: () => now });
+  const created = manager.createRoom('r1', 'Kirmizi');
+  if (!created.ok) throw new Error('expected create ok');
+  manager.joinRoom('b1', created.value.room.roomCode, 'Mavi');
+  manager.tick(now);
+  const tickFor = (totalMs: number, stepMs = 1000 / 30) => {
+    for (let t = 0; t < totalMs - 1e-6; t += stepMs) {
+      now += stepMs;
+      manager.tick(now);
+    }
+  };
+  const player = (id: string) => manager.getRoomForSession(id)!.players.find((p) => p.id === id)!;
+  const input = (id: string, moveForward: number, moveRight: number, extra: { pitchRad?: number; quietWalk?: boolean } = {}) =>
+    manager.setPlayerInput(id, {
+      moveForward,
+      moveRight,
+      yawRad: id.startsWith('r') ? DEFAULT_TEAM_YAW.red : DEFAULT_TEAM_YAW.blue,
+      pitchRad: extra.pitchRad ?? 0,
+      quietWalk: extra.quietWalk ?? false,
+    });
+  return { manager, tickFor, player, input, now: () => now };
+}
+
+describe('RoomManager jump and quiet walk (spec 0004)', () => {
+  it('jumps only when alive and active; the jump follows gravity on the server and lands back (AC-1, AC-2, AC-5)', () => {
+    const { manager, tickFor, player } = setupDuel();
+    expect(player('r1').grounded).toBe(true);
+    expect(manager.requestJump('r1')).toEqual({ ok: true, value: { accepted: true } });
+
+    let peak = 0;
+    let sawAirborne = false;
+    for (let i = 0; i < 30; i += 1) {
+      tickFor(1000 / 30);
+      const p = player('r1');
+      peak = Math.max(peak, p.position.y);
+      if (p.grounded === false) sawAirborne = true;
+    }
+    expect(sawAirborne).toBe(true);
+    expect(peak).toBeGreaterThan(0.9);
+    expect(peak).toBeLessThanOrEqual(1.05);
+    expect(player('r1').position.y).toBe(0);
+    expect(player('r1').grounded).toBe(true);
+
+    expect(manager.requestJump('nobody').ok).toBe(false);
+  });
+
+  it('rejects jumps of dead players and during match_end', () => {
+    const { manager, tickFor, player, input } = setupDuel();
+    // b1'i öldür: r1 ve b1 kuzey koridoruna (z ~ -8,2) yürür, r1 üç kez ateş eder
+    input('r1', 0, -1);
+    input('b1', 0, 1);
+    tickFor(350, 50);
+    input('r1', 0, 0);
+    input('b1', 0, 0);
+    for (let s = 0; s < 3; s += 1) {
+      tickFor(600, 50);
+      manager.handleShoot('r1');
+    }
+    expect(player('b1').alive).toBe(false);
+    expect(manager.requestJump('b1')).toEqual({ ok: true, value: { accepted: false } });
+    tickFor(300);
+    expect(player('b1').position.y).toBe(0);
+  });
+
+  it('rejects jumps during match_end and lets an airborne player land with gravity, without horizontal movement', () => {
+    const { manager, tickFor, player, input } = setupDuel();
+    // r1, b1'in doğma noktasına (14, -6) açık görüş hattına yürür (mevcut maç sonu testindeki yol)
+    input('r1', 0, -1);
+    tickFor(350, 50);
+    input('r1', 1, 0);
+    tickFor(3500, 50);
+    input('r1', 0, 1);
+    tickFor(350, 50);
+    input('r1', 0, 0);
+
+    for (let kill = 0; kill < MATCH_SCORE_LIMIT; kill += 1) {
+      if (player('r1').ammo < 3) {
+        manager.handleReload('r1');
+        tickFor(WEAPON_POOL['AK-47'].reloadMs + 100, 100);
+      }
+      for (let shot = 0; shot < 3; shot += 1) {
+        tickFor(500, 100);
+        const last = kill === MATCH_SCORE_LIMIT - 1 && shot === 2;
+        if (last) {
+          // Son öldürücü atış havadan: aşağı nişan gerçek göz yüksekliğinden
+          manager.requestJump('r1');
+          tickFor(200, 1000 / 120);
+          const shooter = player('r1');
+          expect(shooter.grounded).toBe(false);
+          const pitch = Math.atan2(
+            1.0 - (shooter.position.y + PLAYER_EYE_HEIGHT),
+            player('b1').position.x - shooter.position.x,
+          );
+          input('r1', 0, 0, { pitchRad: pitch });
+        }
+        const res = manager.handleShoot('r1');
+        expect(res.ok && res.value.fired).toBe(true);
+      }
+      if (kill < MATCH_SCORE_LIMIT - 1) tickFor(RESPAWN_DELAY_MS, 100);
+    }
+
+    expect(player('r1').grounded).toBe(false);
+    const snap = manager.getRoomForSession('r1')!;
+    expect(snap.matchStatus).toBe('match_end');
+    expect(manager.requestJump('r1')).toEqual({ ok: true, value: { accepted: false } });
+
+    const airborneX = player('r1').position.x;
+    tickFor(1000);
+    expect(player('r1').position.y).toBe(0);
+    expect(player('r1').grounded).toBe(true);
+    expect(player('r1').position.x).toBe(airborneX);
+  });
+
+  it('applies a jump requested just before landing (buffer) but drops one older than the buffer', () => {
+    const { manager, tickFor, player } = setupDuel();
+    manager.requestJump('r1');
+    // Havadayken (150 ms) basılan ikinci istek inişe kadar (~625 ms) tampon süresini aşar -> uygulanmaz
+    tickFor(150, 1000 / 120);
+    manager.requestJump('r1');
+    tickFor(1200, 1000 / 120);
+    expect(player('r1').position.y).toBe(0);
+    let rose = false;
+    for (let i = 0; i < 30; i += 1) {
+      tickFor(1000 / 30);
+      if (player('r1').position.y > 0) rose = true;
+    }
+    expect(rose).toBe(false);
+
+    // İnişten hemen önce (< JUMP_BUFFER_MS) gelen istek iniş anında uygulanır
+    manager.requestJump('r1');
+    let prevY = 0;
+    let requested = false;
+    for (let i = 0; i < 120 && !requested; i += 1) {
+      tickFor(1000 / 120, 1000 / 120);
+      const y = player('r1').position.y;
+      if (y < prevY && y < 0.25 && y > 0) {
+        manager.requestJump('r1');
+        requested = true;
+      }
+      prevY = y;
+    }
+    expect(requested).toBe(true);
+    expect(JUMP_BUFFER_MS).toBe(100);
+    let secondPeak = 0;
+    for (let i = 0; i < 40; i += 1) {
+      tickFor(1000 / 120, 1000 / 120);
+      secondPeak = Math.max(secondPeak, player('r1').position.y);
+    }
+    expect(secondPeak).toBeGreaterThan(0.5);
+  });
+
+  it('hits an airborne target at its real height and lets an airborne shooter hit a grounded target with a downward aim (AC-5)', () => {
+    const { manager, tickFor, player, input } = setupDuel();
+    // İki oyuncu da açık kuzey koridoruna (z ~ -8,2) yürür
+    input('r1', 0, -1);
+    input('b1', 0, 1);
+    tickFor(350, 50);
+    input('r1', 0, 0);
+    input('b1', 0, 0);
+    tickFor(1000, 50);
+    const r1 = player('r1');
+    const b1 = player('b1');
+    expect(Math.abs(r1.position.z - b1.position.z)).toBeLessThan(0.05);
+    const dist = b1.position.x - r1.position.x;
+
+    // Yerdeki hedefin isabet kutusunun (0–1,84 m) üstüne, 2,3 m'ye nişan: yerdeyken ıska
+    const highPitch = Math.atan2(2.3 - PLAYER_EYE_HEIGHT, dist);
+    input('r1', 0, 0, { pitchRad: highPitch });
+    const miss = manager.handleShoot('r1');
+    expect(miss.ok && miss.value.fired).toBe(true);
+    expect(miss.ok && miss.value.hit).toBeNull();
+
+    // Hedef zıplarken aynı nişan gerçek yüksekliğinde isabet eder
+    tickFor(1000, 50);
+    manager.requestJump('b1');
+    tickFor(250, 1000 / 120);
+    expect(player('b1').position.y).toBeGreaterThan(0.6);
+    const airHit = manager.handleShoot('r1');
+    expect(airHit.ok && airHit.value.hit?.targetId).toBe('b1');
+
+    // Havadaki atıcı: ışın gerçek göz yüksekliğinden çıkar, aşağı nişanla yerdeki hedefin ayağına (0,3 m) isabet
+    tickFor(1500, 50);
+    expect(player('b1').grounded).toBe(true);
+    manager.requestJump('r1');
+    tickFor(250, 1000 / 120);
+    const shooter = player('r1');
+    expect(shooter.position.y).toBeGreaterThan(0.6);
+    const eyeY = shooter.position.y + PLAYER_EYE_HEIGHT;
+    const downPitch = Math.atan2(0.3 - eyeY, player('b1').position.x - shooter.position.x);
+    input('r1', 0, 0, { pitchRad: downPitch });
+    const downHit = manager.handleShoot('r1');
+    expect(downHit.ok && downHit.value.hit?.targetId).toBe('b1');
+  });
+
+  it('emits footstep sounds only for normal walking and only to the other players (AC-7, AC-8)', () => {
+    const { manager, tickFor, input } = setupDuel();
+    manager.drainSoundEvents();
+
+    input('r1', 1, 0, { quietWalk: true });
+    tickFor(2000);
+    expect(manager.drainSoundEvents().filter((e) => e.playerId === 'r1')).toHaveLength(0);
+
+    input('r1', 1, 0);
+    tickFor(1000);
+    const steps = manager.drainSoundEvents().filter((e) => e.playerId === 'r1');
+    expect(steps.length).toBeGreaterThanOrEqual(2);
+    for (const e of steps) {
+      expect(e.sound).toBe('footstep');
+      expect(e.recipientSessionIds).toEqual(['b1']);
+    }
+  });
+
+  it('lands on a crate (small drop: no landing sound) and steps off it (0,9 m: one landing sound) (AC-4, AC-6)', () => {
+    const { manager, tickFor, player, input } = setupDuel();
+    const step = 1000 / 120;
+    // Kırmızı doğma (-14, -6) -> z ~ 1 (batı kasası: x -10,8..-9,2, z 0,2..1,8)
+    input('r1', 0, 1);
+    while (player('r1').position.z < 0.9) tickFor(step, step);
+    input('r1', 0, 0);
+    tickFor(200, step);
+    // +x koşusu ve kasaya tek zıplama
+    input('r1', 1, 0);
+    while (player('r1').position.x < -12.5) tickFor(step, step);
+    manager.drainSoundEvents();
+    manager.requestJump('r1');
+    tickFor(100, step);
+    for (let i = 0; i < 100 && !(player('r1').grounded && player('r1').position.y > 0.5); i += 1) {
+      tickFor(step, step);
+    }
+    input('r1', 0, 0);
+    tickFor(200, step);
+    expect(player('r1').position.y).toBeCloseTo(0.9, 6);
+    expect(player('r1').grounded).toBe(true);
+    expect(manager.drainSoundEvents().filter((e) => e.sound === 'land')).toHaveLength(0);
+
+    // Kenardan yürüyerek düşme -> tek iniş sesi, diğer oyunculara
+    input('r1', 1, 0);
+    tickFor(800, step);
+    expect(player('r1').position.y).toBe(0);
+    const lands = manager.drainSoundEvents().filter((e) => e.sound === 'land');
+    expect(lands).toHaveLength(1);
+    expect(lands[0]!.recipientSessionIds).toEqual(['b1']);
+    expect(lands[0]!.playerId).toBe('r1');
   });
 });
