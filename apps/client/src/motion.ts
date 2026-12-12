@@ -1,19 +1,29 @@
 import {
+  createPlayerMotionState,
+  isAudibleLanding,
+  JUMP_SPEED_MPS,
   normalizeYaw,
+  roundPosition,
+  stepPlayerMotion,
   type MatchStatus,
-  resolveMovement,
-  type MovementInput,
+  type PlayerMotionInput,
+  type PlayerMotionState,
   type PlayerSnapshot,
   type Vec3,
 } from '@fps/shared';
+
+export { FOOTSTEP_STRIDE_M } from '@fps/shared';
 
 export const MAX_FPS = 120;
 export const MIN_FRAME_INTERVAL_MS = 1000 / MAX_FPS;
 /** rAF zaman damgası titremesi için tolerans (ms). */
 export const FRAME_JITTER_TOLERANCE_MS = 1;
-export const FOOTSTEP_STRIDE_M = 2.15;
 export const RECONCILE_SNAP_DISTANCE_M = 2.5;
 export const REMOTE_SNAP_DISTANCE_M = 3.0;
+/** Dikey sapma bu değeri aşarsa (ışınlanma, maç sıfırlama) anında snap. */
+export const RECONCILE_VERTICAL_SNAP_M = 1.5;
+/** Her iki taraf da yerdeyken süren yükseklik uyuşmazlığı bu süreden sonra düzeltilir (s). */
+export const VERTICAL_MISMATCH_SNAP_SEC = 0.25;
 
 export type PingQuality = 'good' | 'warn' | 'bad';
 
@@ -114,98 +124,150 @@ export class FramePacer {
 export interface LocalStepResult {
   readonly position: Vec3;
   readonly footstepTriggered: boolean;
+  /** Bu karede en az LANDING_SOUND_MIN_DROP_M düşüşten sonra inildi (AC-6). */
+  readonly landed: boolean;
 }
 
 /**
- * Yerel oyuncu için istemci hareket öngörüsü, yumuşak sunucu mutabakatı ve adım mesafesi sayacı.
+ * Yerel oyuncu için istemci hareket öngörüsü (ortak `stepPlayerMotion` fiziği), yumuşak sunucu
+ * mutabakatı, adım ve iniş olayları.
+ *
+ * - Yatay mutabakat: hareket ederken ya da havadayken gevşek eşik, dururken sıkı eşik.
+ * - Dikey mutabakat yalnızca hem yerel hem sunucu yerdeyken (havadayken yok; gecikmeli
+ *   paketler zıplama yayını bastırmaz); `|Δy| ≥ 1,5 m` anında snap.
  */
 export class LocalMotionPredictor {
-  private position: Vec3 = { x: 0, y: 0, z: 0 };
+  private motion: PlayerMotionState = createPlayerMotionState({ x: 0, y: 0, z: 0 });
   private serverTarget: Vec3 | null = null;
+  private serverGrounded = true;
+  private verticalMismatchSec = 0;
   private initialized = false;
-  private strideAccumM = 0;
 
   getPosition(): Vec3 | null {
-    return this.initialized ? this.position : null;
+    return this.initialized ? roundPosition(this.motion.position) : null;
+  }
+
+  isGrounded(): boolean {
+    return this.initialized && this.motion.grounded;
   }
 
   reset(): void {
     this.initialized = false;
     this.serverTarget = null;
-    this.strideAccumM = 0;
+    this.serverGrounded = true;
+    this.verticalMismatchSec = 0;
   }
 
-  syncFromServer(serverPosition: Vec3, forceSnap = false): void {
+  syncFromServer(serverPosition: Vec3, forceSnap = false, serverGrounded = true): void {
+    this.serverGrounded = serverGrounded;
     if (!this.initialized || forceSnap) {
-      this.position = { ...serverPosition };
-      this.serverTarget = null;
+      this.snapTo(serverPosition);
       this.initialized = true;
-      this.strideAccumM = 0;
       return;
     }
 
     const drift = Math.hypot(
-      serverPosition.x - this.position.x,
-      serverPosition.z - this.position.z,
+      serverPosition.x - this.motion.position.x,
+      serverPosition.z - this.motion.position.z,
     );
-    if (drift >= RECONCILE_SNAP_DISTANCE_M) {
-      this.position = { ...serverPosition };
-      this.serverTarget = null;
-      this.strideAccumM = 0;
+    const verticalDrift = Math.abs(serverPosition.y - this.motion.position.y);
+    if (drift >= RECONCILE_SNAP_DISTANCE_M || verticalDrift >= RECONCILE_VERTICAL_SNAP_M) {
+      this.snapTo(serverPosition);
       return;
     }
 
     this.serverTarget = { ...serverPosition };
   }
 
-  step(input: MovementInput, dtSec: number, canMove: boolean): LocalStepResult {
-    if (!this.initialized) {
-      return { position: this.position, footstepTriggered: false };
+  /**
+   * Zıplama isteği: yalnızca yerel öngörücü yerdeyken kabul edilir ve aynı anda yerelde uygulanır
+   * (havadaki basış sunucuya hiç gönderilmez — sunucu istemcinin yapmadığı zıplamayı yapmaz).
+   */
+  tryJump(): boolean {
+    if (!this.initialized || !this.motion.grounded) return false;
+    this.motion = {
+      ...this.motion,
+      vy: JUMP_SPEED_MPS,
+      grounded: false,
+      fallStartY: this.motion.position.y,
+    };
+    this.verticalMismatchSec = 0;
+    return true;
+  }
+
+  step(input: PlayerMotionInput, dtSec: number, canMove: boolean): LocalStepResult {
+    if (!this.initialized || !Number.isFinite(dtSec) || dtSec <= 0) {
+      return { position: this.position(), footstepTriggered: false, landed: false };
     }
 
-    if (!canMove || dtSec <= 0) {
-      this.strideAccumM = 0;
-      return { position: this.position, footstepTriggered: false };
+    // canMove=false (paused / ölü / match_end): girdi yok ama yer çekimi sürer (havada asılı kalmaz).
+    // Yerde ve duran oyuncu için hiç adım atılmaz (konum olduğu gibi kalır).
+    if (!canMove && this.motion.grounded && this.motion.vx === 0 && this.motion.vz === 0) {
+      return { position: this.position(), footstepTriggered: false, landed: false };
     }
+    const effectiveInput: PlayerMotionInput = canMove
+      ? { ...input, jump: false }
+      : { moveForward: 0, moveRight: 0, yawRad: input.yawRad };
+    const res = stepPlayerMotion(this.motion, effectiveInput, dtSec);
+    let motion = res.state;
 
-    const prev = this.position;
-    let next = resolveMovement(prev, input, dtSec);
-    const movedM = Math.hypot(next.x - prev.x, next.z - prev.z);
-    const isMoving = input.moveForward !== 0 || input.moveRight !== 0;
-
-    // Küçük sunucu sapmalarını yumuşakça gider (aktif harekette normal ~1-2 tick ağ gecikmesinde geri çekme yapma)
     if (this.serverTarget) {
-      const errX = this.serverTarget.x - next.x;
-      const errZ = this.serverTarget.z - next.z;
+      const isMoving = input.moveForward !== 0 || input.moveRight !== 0 || !motion.grounded;
+      let { x, y, z } = motion.position;
+      const errX = this.serverTarget.x - x;
+      const errZ = this.serverTarget.z - z;
       const errDist = Math.hypot(errX, errZ);
-      const reconcileThreshold = isMoving ? 0.5 : 0.005;
+      const reconcileThreshold = isMoving && canMove ? 0.5 : 0.005;
       if (errDist > reconcileThreshold && errDist < RECONCILE_SNAP_DISTANCE_M) {
-        const blend = Math.min(1, 1 - Math.exp(-(isMoving ? 4 : 12) * dtSec));
-        next = {
-          x: next.x + errX * blend,
-          y: 0,
-          z: next.z + errZ * blend,
-        };
+        const blend = Math.min(1, 1 - Math.exp(-(isMoving && canMove ? 4 : 12) * dtSec));
+        x += errX * blend;
+        z += errZ * blend;
       } else if (!isMoving && errDist <= 0.005) {
-        next = { ...this.serverTarget };
+        x = this.serverTarget.x;
+        z = this.serverTarget.z;
+      }
+
+      // Dikey: yalnızca iki taraf da yerdeyken; kısa geçişleri (kenardan düşme gecikmesi) yok saymak
+      // için uyuşmazlık VERTICAL_MISMATCH_SNAP_SEC sürerse sunucu konumuna geçilir.
+      const bothGrounded = motion.grounded && this.serverGrounded;
+      if (bothGrounded && Math.abs(this.serverTarget.y - y) > 0.01) {
+        this.verticalMismatchSec += dtSec;
+        if (this.verticalMismatchSec >= VERTICAL_MISMATCH_SNAP_SEC) {
+          x = this.serverTarget.x;
+          y = this.serverTarget.y;
+          z = this.serverTarget.z;
+          this.verticalMismatchSec = 0;
+          motion = { ...createPlayerMotionState({ x, y, z }) };
+        }
+      } else {
+        this.verticalMismatchSec = 0;
+      }
+
+      motion = { ...motion, position: { x, y, z } };
+      if (!isMoving && x === this.serverTarget.x && z === this.serverTarget.z && y === this.serverTarget.y) {
         this.serverTarget = null;
       }
     }
 
-    this.position = next;
+    this.motion = motion;
+    return {
+      position: this.position(),
+      footstepTriggered: canMove && res.footsteps > 0,
+      landed: canMove && isAudibleLanding(res.landedDropM),
+    };
+  }
 
-    let footstepTriggered = false;
-    if (movedM > 0.001) {
-      this.strideAccumM += movedM;
-      if (this.strideAccumM >= FOOTSTEP_STRIDE_M) {
-        this.strideAccumM -= FOOTSTEP_STRIDE_M;
-        footstepTriggered = true;
-      }
-    } else {
-      this.strideAccumM = 0;
+  private position(): Vec3 {
+    return roundPosition(this.motion.position);
+  }
+
+  private snapTo(serverPosition: Vec3): void {
+    this.motion = createPlayerMotionState(serverPosition);
+    if (!this.serverGrounded && serverPosition.y > 0) {
+      this.motion = { ...this.motion, grounded: false, vy: 0, fallStartY: serverPosition.y };
     }
-
-    return { position: this.position, footstepTriggered };
+    this.serverTarget = null;
+    this.verticalMismatchSec = 0;
   }
 }
 
@@ -317,7 +379,7 @@ export class RemotePlayerInterpolator {
     for (const track of this.tracks.values()) {
       track.currentPos = {
         x: track.currentPos.x + (track.targetPos.x - track.currentPos.x) * alpha,
-        y: 0,
+        y: track.currentPos.y + (track.targetPos.y - track.currentPos.y) * alpha,
         z: track.currentPos.z + (track.targetPos.z - track.currentPos.z) * alpha,
       };
       const yawDelta = normalizeYaw(track.targetYaw - track.currentYaw);

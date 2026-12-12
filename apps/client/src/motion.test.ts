@@ -270,3 +270,132 @@ describe('canLocalPlayerMove (L-3, AC-6)', () => {
     expect(predictor.getPosition()).toEqual({ x: 0, y: 0, z: 0 });
   });
 });
+
+describe('LocalMotionPredictor jump, crates and quiet walk (spec 0004)', () => {
+  const H = 1 / 120;
+  const IDLE = { moveForward: 0, moveRight: 0, yawRad: DEFAULT_TEAM_YAW.red };
+  const FORWARD = { moveForward: 1, moveRight: 0, yawRad: DEFAULT_TEAM_YAW.red };
+
+  function runJump(feed?: (frame: number, p: LocalMotionPredictor) => void) {
+    const predictor = new LocalMotionPredictor();
+    predictor.syncFromServer({ x: -14, y: 0, z: -8 }, true);
+    expect(predictor.tryJump()).toBe(true);
+    const ys: number[] = [];
+    const grounded: boolean[] = [];
+    let landedFrame = -1;
+    for (let i = 0; i < 120; i += 1) {
+      feed?.(i, predictor);
+      const res = predictor.step(IDLE, H, true);
+      ys.push(res.position.y);
+      grounded.push(predictor.isGrounded());
+      if (res.landed && landedFrame < 0) landedFrame = i;
+    }
+    return { ys, grounded, landedFrame, predictor };
+  }
+
+  it('rises on the very first frame (no server wait), peaks at 1,0 ± 0,05 m and reports one audible landing', () => {
+    const { ys, landedFrame, predictor } = runJump();
+    expect(ys[0]!).toBeGreaterThan(0);
+    const peak = Math.max(...ys);
+    expect(peak).toBeGreaterThanOrEqual(0.95);
+    expect(peak).toBeLessThanOrEqual(1.05);
+    expect(landedFrame).toBeGreaterThan(0);
+    expect(ys[ys.length - 1]).toBe(0);
+    expect(predictor.isGrounded()).toBe(true);
+  });
+
+  it('keeps the local arc (peak >= 0,95 m) and landing time with 100 ms delayed server snapshots', () => {
+    const reference = runJump();
+    // Sunucu yörüngesi yereldekinin 100 ms gerisinde, paketler de 100 ms (ve kötü ağda 200 ms)
+    // gecikmeli: t anında t-200 ms / t-300 ms sunucu durumu görülür
+    for (const lagFrames of [24, 36]) {
+      const delayed = runJump((frame, p) => {
+        if (frame % 4 !== 0) return;
+        const src = frame - lagFrames;
+        const y = src < 0 ? 0 : reference.ys[src]!;
+        const g = src < 0 ? true : reference.grounded[src]!;
+        p.syncFromServer({ x: -14, y, z: -8 }, false, g);
+      });
+      expect(Math.max(...delayed.ys)).toBeGreaterThanOrEqual(0.95);
+      expect(Math.abs(delayed.landedFrame - reference.landedFrame)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('accepts a jump only while grounded', () => {
+    const predictor = new LocalMotionPredictor();
+    expect(predictor.tryJump()).toBe(false); // henüz sunucu konumu yok
+    predictor.syncFromServer({ x: -14, y: 0, z: -8 }, true);
+    expect(predictor.tryJump()).toBe(true);
+    predictor.step(IDLE, H, true);
+    expect(predictor.tryJump()).toBe(false);
+  });
+
+  it('jumps onto a crate silently (small drop) and walking off its edge reports one landing', () => {
+    // Batı kasası: x -10,8..-9,2, z 0,2..1,8
+    const predictor = new LocalMotionPredictor();
+    predictor.syncFromServer({ x: -11.55, y: 0, z: 1 }, true);
+    expect(predictor.tryJump()).toBe(true);
+    let landings = 0;
+    for (let i = 0; i < 100 && !(predictor.isGrounded() && (predictor.getPosition()?.y ?? 0) > 0.5); i += 1) {
+      if (predictor.step(FORWARD, H, true).landed) landings += 1;
+    }
+    for (let i = 0; i < 30; i += 1) predictor.step(IDLE, H, true);
+    expect(predictor.getPosition()!.y).toBeCloseTo(0.9, 6);
+    expect(landings).toBe(0);
+
+    for (let i = 0; i < 90; i += 1) {
+      if (predictor.step(FORWARD, H, true).landed) landings += 1;
+    }
+    expect(predictor.getPosition()!.y).toBe(0);
+    expect(landings).toBe(1);
+  });
+
+  it('corrects the height when the server says it stands on a crate while the client stands on the floor', () => {
+    const predictor = new LocalMotionPredictor();
+    predictor.syncFromServer({ x: -11.25, y: 0, z: 1 }, true);
+    predictor.syncFromServer({ x: -10, y: 0.9, z: 1 }, false, true);
+    for (let i = 0; i < 60; i += 1) predictor.step(IDLE, H, true);
+    expect(predictor.getPosition()!.y).toBeCloseTo(0.9, 6);
+    expect(predictor.isGrounded()).toBe(true);
+  });
+
+  it('falls back to the ground while paused in mid-air (gravity continues without input)', () => {
+    const predictor = new LocalMotionPredictor();
+    predictor.syncFromServer({ x: -14, y: 0, z: -8 }, true);
+    predictor.tryJump();
+    for (let i = 0; i < 10; i += 1) predictor.step(IDLE, H, true);
+    expect(predictor.getPosition()!.y).toBeGreaterThan(0.3);
+    let landed = false;
+    for (let i = 0; i < 120; i += 1) {
+      if (predictor.step(FORWARD, H, false).landed) landed = true;
+    }
+    expect(predictor.getPosition()!.y).toBe(0);
+    expect(landed).toBe(false); // paused dinleyici iniş sesi duymaz
+  });
+
+  it('makes no local footstep while quiet-walking with Shift', () => {
+    const predictor = new LocalMotionPredictor();
+    predictor.syncFromServer({ x: -14, y: 0, z: -8 }, true);
+    let footsteps = 0;
+    for (let i = 0; i < 240; i += 1) {
+      if (predictor.step({ ...FORWARD, quietWalk: true }, H, true).footstepTriggered) footsteps += 1;
+    }
+    expect(footsteps).toBe(0);
+    expect(predictor.getPosition()!.x).toBeCloseTo(-14 + 3.25 * 2, 0);
+  });
+});
+
+describe('RemotePlayerInterpolator height (spec 0004 AC-5)', () => {
+  it('interpolates a jumping remote player smoothly in y', () => {
+    const interp = new RemotePlayerInterpolator();
+    interp.ingestSnapshot([makeRemote('enemy', 10, -6)], 'local');
+    const airborne = { ...makeRemote('enemy', 10, -6), position: { x: 10, y: 0.8, z: -6 } };
+    interp.ingestSnapshot([airborne], 'local');
+    interp.step(1 / 120);
+    const mid = interp.applyToPlayers([airborne], 'local')[0]!;
+    expect(mid.position.y).toBeGreaterThan(0);
+    expect(mid.position.y).toBeLessThan(0.8);
+    for (let i = 0; i < 120; i += 1) interp.step(1 / 120);
+    expect(interp.applyToPlayers([airborne], 'local')[0]!.position.y).toBeCloseTo(0.8, 3);
+  });
+});

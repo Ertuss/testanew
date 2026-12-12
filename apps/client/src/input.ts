@@ -6,12 +6,16 @@ export interface GameControlsOptions {
   readonly store: AppStateStore;
   readonly onUserGesture?: () => void;
   readonly onBeforeShoot?: () => void;
+  /** `Space` basışı (tuş tekrarı ve basılı tutma hariç, yalnızca oyun içindeyken). */
+  readonly onJump?: () => void;
   readonly win?: Window;
   readonly doc?: Document;
 }
 
 export interface BoundGameControls {
   getMovementInput(): { readonly moveForward: number; readonly moveRight: number };
+  /** `Shift` basılı: yavaş ve sessiz yürüme (spec 0004 AC-7). */
+  isQuietWalk(): boolean;
   isMouseDown(): boolean;
   dispose(): void;
 }
@@ -21,9 +25,10 @@ export interface BoundGameControls {
  * B-3: window.blur skor tablosu ve basılı tuşları sıfırlar.
  * B-5: Tab skor tablosu yalnızca pointerLocked (playing) iken yakalanır; paused ekranında klavye odak gezinmesi korunur.
  * AC-7: M tuşu (repeat hariç) sesi açıp kapatır.
+ * Spec 0004: Space (repeat ve basılı tutma hariç) zıplar, Shift basılıyken sessiz yürür.
  */
 export function bindGameControls(options: GameControlsOptions): BoundGameControls {
-  const { store, onUserGesture, onBeforeShoot } = options;
+  const { store, onUserGesture, onBeforeShoot, onJump } = options;
   const win = options.win ?? window;
   const doc = options.doc ?? document;
 
@@ -98,6 +103,16 @@ export function bindGameControls(options: GameControlsOptions): BoundGameControl
       return;
     }
 
+    // Spec 0004 AC-1: basılı tutma ya da tuş tekrarı ek zıplama yapmaz; yeniden zıplamak için bırak-bas
+    if (event.code === 'Space') {
+      event.preventDefault();
+      if (!event.repeat && !pressedKeys.has('Space')) {
+        pressedKeys.add('Space');
+        onJump?.();
+      }
+      return;
+    }
+
     pressedKeys.add(event.code);
   };
 
@@ -122,6 +137,9 @@ export function bindGameControls(options: GameControlsOptions): BoundGameControl
       const moveForward = (pressedKeys.has('KeyW') ? 1 : 0) - (pressedKeys.has('KeyS') ? 1 : 0);
       const moveRight = (pressedKeys.has('KeyD') ? 1 : 0) - (pressedKeys.has('KeyA') ? 1 : 0);
       return { moveForward, moveRight };
+    },
+    isQuietWalk() {
+      return pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight');
     },
     isMouseDown() {
       return mouseDown;

@@ -106,4 +106,55 @@ describe('bindGameControls (B-3 blur, B-5 paused Tab, AC-7 M shortcut)', () => {
     expect(store.getState().scoreboardOpen).toBe(false);
     expect(controls.getMovementInput()).toEqual({ moveForward: 0, moveRight: 0 });
   });
+
+  it('jumps once per Space press only while playing (no repeat / hold jumps) and tracks Shift quiet walk (spec 0004 AC-1, AC-7)', async () => {
+    const transport = new DummyTransport();
+    const store = new AppStateStore(transport);
+    let jumps = 0;
+    const controls = bindGameControls({ store, onJump: () => (jumps += 1) });
+    cleanup = () => {
+      controls.dispose();
+      store.dispose();
+    };
+    await store.createRoom('Oyuncu');
+    transport.emit({ type: 'room_joined', playerId: 'p-1', room: makeRoom() });
+
+    // paused: Space zıplatmaz ve varsayılan eylemi engellemez (odaktaki düğme çalışır)
+    const pausedSpace = new KeyboardEvent('keydown', { code: 'Space', cancelable: true });
+    window.dispatchEvent(pausedSpace);
+    expect(jumps).toBe(0);
+    expect(pausedSpace.defaultPrevented).toBe(false);
+
+    store.setPointerLocked(true);
+    const press = new KeyboardEvent('keydown', { code: 'Space', cancelable: true });
+    window.dispatchEvent(press);
+    expect(jumps).toBe(1);
+    expect(press.defaultPrevented).toBe(true);
+
+    // Basılı tutma: tuş tekrarı ve bırakılmadan gelen keydown ek zıplama yapmaz
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', repeat: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+    expect(jumps).toBe(1);
+
+    // Bırak ve tekrar bas -> ikinci zıplama
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+    expect(jumps).toBe(2);
+
+    // Shift tutma / bırakma
+    expect(controls.isQuietWalk()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft' }));
+    expect(controls.isQuietWalk()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ShiftLeft' }));
+    expect(controls.isQuietWalk()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftRight' }));
+    expect(controls.isQuietWalk()).toBe(true);
+
+    // blur basılı tuşları sıfırlar (Shift ve Space dahil)
+    window.dispatchEvent(new Event('blur'));
+    expect(controls.isQuietWalk()).toBe(false);
+    store.setPointerLocked(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+    expect(jumps).toBe(3);
+  });
 });
